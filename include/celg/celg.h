@@ -1,7 +1,7 @@
 /*
  * celg (Cell Grid): renderer-agnostic cell layout and spatial navigation.
  *
- * Phase 1 public API. The behaviour contract is docs/spec.md.
+ * Phase 1 and 2 public API. The behaviour contract is docs/spec.md.
  *
  * Conventions:
  *  - The origin is the top-left cell, +X is right, +Y is down. Rectangles are
@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 #define CELG_VERSION_MAJOR 0
-#define CELG_VERSION_MINOR 1
+#define CELG_VERSION_MINOR 2
 #define CELG_VERSION_PATCH 0
 
 #ifdef __cplusplus
@@ -125,8 +125,14 @@ typedef enum celg_layout_mode {
 
 typedef enum celg_wrap_mode {
     CELG_WRAP_NONE = 0,
-    CELG_WRAP_CELL = 1 /* Reserved for Phase 2: CELG_ERR_UNSUPPORTED */
+    CELG_WRAP_CELL = 1 /* Wrap at the right edge, on cell boundaries */
 } celg_wrap_mode;
+
+/* How far celg_cursor_newline (and automatic wrapping) moves down. */
+typedef enum celg_line_advance_mode {
+    CELG_LINE_ADVANCE_MAX_HEIGHT = 0, /* Default: at least the tallest item in the row */
+    CELG_LINE_ADVANCE_FIXED = 1       /* Always cursor.line_height */
+} celg_line_advance_mode;
 
 typedef enum celg_overlap_policy {
     CELG_OVERLAP_LATER_WINS = 0, /* Default: the later placement wins */
@@ -156,14 +162,21 @@ typedef enum celg_nav_scope {
     CELG_NAV_SCOPE_GROUP = 1
 } celg_nav_scope;
 
-/* Measurement callback, reserved for Phases 2 and 3. */
 typedef struct celg_measure_result {
     float width_px;
     float height_px;
-    float advance_x_px;
-    size_t elem_count;
+    float advance_x_px; /* Reserved for Phase 3: ignored */
+    size_t elem_count;  /* Elements that were measured, from elem_offset on */
 } celg_measure_result;
 
+/*
+ * Measures a run of elements that starts at elem_offset, holds at most
+ * elem_count elements and should fit into available_width_px (INFINITY when
+ * there is no limit). Reports how many elements the run takes, 0 if not even
+ * one fits. *out_result is zeroed beforehand. Any status other than CELG_OK
+ * aborts the placement and is passed on to the caller. Must not modify the
+ * grid.
+ */
 typedef celg_status (*celg_measure_fn)(
     const void *user_data,
     size_t user_data_size,
@@ -174,7 +187,7 @@ typedef celg_status (*celg_measure_fn)(
     void *ctx
 );
 
-/* One occupied region of a chunk. Phase 1 chunks always have exactly one. */
+/* One occupied region of a chunk, and the elements shown there. */
 typedef struct celg_span {
     celg_rect_i32 cell_rect;
     celg_rect_f32 pixel_rect;
@@ -217,7 +230,7 @@ void celg_grid_destroy(celg_grid *grid);
    Dimensions and overlap policy are kept. */
 void celg_grid_clear(celg_grid *grid);
 
-/* Keeps all groups and chunks; chunk pixel rectangles are recomputed. */
+/* Keeps all groups and chunks; all span pixel rectangles are recomputed. */
 celg_status celg_grid_resize(
     celg_grid *grid,
     int32_t cols,
@@ -279,6 +292,8 @@ celg_status celg_group_set_bounds(celg_grid *grid, celg_group_id id, celg_rect_i
 celg_status celg_group_set_layer(celg_grid *grid, celg_group_id id, int32_t layer);
 celg_status celg_group_set_visible(celg_grid *grid, celg_group_id id, bool visible);
 celg_status celg_group_set_opaque(celg_grid *grid, celg_group_id id, bool opaque);
+/* Affects cursors initialized from the group later on; placed chunks stay. */
+celg_status celg_group_set_wrap_mode(celg_grid *grid, celg_group_id id, celg_wrap_mode wrap_mode);
 /* Issues a new order_seq; the layer is unchanged. */
 celg_status celg_group_bring_to_front(celg_grid *grid, celg_group_id id);
 
@@ -311,9 +326,9 @@ typedef struct celg_chunk_desc {
 typedef struct celg_chunk_info {
     celg_chunk_id id;
     celg_group_id group;
-    celg_rect_i32 cell_rect;
+    celg_rect_i32 cell_rect; /* Bounding box of all spans */
     celg_rect_f32 pixel_rect;
-    size_t span_count;
+    size_t span_count; /* At least 1 */
     size_t user_data_size;
     bool visible;
     bool interactive;
@@ -337,6 +352,17 @@ celg_status celg_chunk_create_from_pixels(
     const celg_chunk_desc *desc,
     float width_px,
     float height_px,
+    celg_chunk_id *out_id
+);
+/* Creates a chunk that occupies several regions. The spans are copied; their
+   pixel_rect is ignored and computed from cell_rect. desc->cell_rect,
+   desc->elem_offset and desc->elem_length are ignored. CELG_ERR_OUT_OF_BOUNDS
+   when the bounding box is wider or taller than INT32_MAX cells. */
+celg_status celg_chunk_create_spans(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    const celg_span *spans,
+    size_t span_count,
     celg_chunk_id *out_id
 );
 celg_status celg_chunk_destroy(celg_grid *grid, celg_chunk_id id);
@@ -376,6 +402,7 @@ celg_status celg_chunk_set_user_data(
     size_t user_data_size
 );
 
+/* Leaves a single span, which keeps the element range of the first one. */
 celg_status celg_chunk_set_cell_rect(
     celg_grid *grid,
     celg_chunk_id id,
@@ -402,28 +429,66 @@ celg_status celg_group_get_chunks(
     size_t *out_total
 );
 
-/* Cursor placement helper. */
+/*
+ * Cursor placement helper. With CELG_WRAP_CELL, rows end at the right edge of
+ * `bounds`; unlimited bounds (w == 0 && h == 0) stand for the effective bounds
+ * of the placed chunk's group, or the grid for ungrouped chunks. Nothing is
+ * limited vertically.
+ */
 typedef struct celg_cursor {
     celg_cell_pos origin;
     celg_cell_pos pos;
     int32_t line_height;
+    int32_t current_line_height; /* Tallest item placed in this row; 0 if none */
+    celg_rect_i32 bounds;
+    celg_wrap_mode wrap_mode;
+    celg_line_advance_mode advance_mode;
 } celg_cursor;
 
+/* Unlimited bounds, CELG_WRAP_NONE, CELG_LINE_ADVANCE_MAX_HEIGHT. */
 celg_status celg_cursor_init(
     celg_cursor *cursor,
     int32_t origin_x,
     int32_t origin_y,
     int32_t line_height
 );
+/* Starts at the top left of the group's effective bounds and takes over its
+   wrap mode. CELG_GROUP_NONE selects the whole grid and CELG_WRAP_NONE. */
+celg_status celg_cursor_init_in_group(
+    const celg_grid *grid,
+    celg_group_id group,
+    int32_t line_height,
+    celg_cursor *out_cursor
+);
+celg_status celg_cursor_set_bounds(celg_cursor *cursor, celg_rect_i32 bounds);
+celg_status celg_cursor_set_wrap_mode(celg_cursor *cursor, celg_wrap_mode wrap_mode);
+celg_status celg_cursor_set_line_advance_mode(
+    celg_cursor *cursor,
+    celg_line_advance_mode mode
+);
 celg_status celg_cursor_newline(celg_cursor *cursor);
 /* Creates a cell_w x cell_h chunk at the cursor and advances it by cell_w on
-   success. Unlike celg_chunk_create, out_id is required. */
+   success. With CELG_WRAP_CELL, a chunk that does not fit starts a new row; one
+   wider than a whole row overhangs it. Unlike celg_chunk_create, out_id is
+   required. */
 celg_status celg_cursor_put_cells(
     celg_grid *grid,
     celg_cursor *cursor,
     const celg_chunk_desc *desc,
     int32_t cell_w,
     int32_t cell_h,
+    celg_chunk_id *out_id
+);
+/* Creates one chunk from the elements [elem_offset, elem_offset + elem_length)
+   of desc, calling `measure` once or more per span and, with CELG_WRAP_CELL,
+   continuing on a new row whenever a row is full. desc->cell_rect is ignored.
+   On failure neither the grid nor the cursor changes. */
+celg_status celg_cursor_put_measured(
+    celg_grid *grid,
+    celg_cursor *cursor,
+    const celg_chunk_desc *desc,
+    celg_measure_fn measure,
+    void *measure_ctx,
     celg_chunk_id *out_id
 );
 
@@ -436,7 +501,7 @@ typedef struct celg_hit_result {
     celg_cell_pos cell;
     celg_group_id group;
     celg_chunk_id chunk;
-    size_t span_index;
+    size_t span_index; /* This and the element range are 0 unless a chunk was hit */
     size_t elem_offset;
     size_t elem_length;
 } celg_hit_result;
@@ -461,7 +526,8 @@ celg_status celg_hit_test_pixel(
     float py,
     celg_hit_result *out_result
 );
-/* All chunk and opaque background hits, highest priority first. */
+/* All chunk and opaque background hits, highest priority first. Overlapping
+   spans of one chunk are reported separately. */
 celg_status celg_hit_test_cell_all(
     const celg_grid *grid,
     int32_t cell_x,
@@ -495,10 +561,11 @@ typedef struct celg_nav_options {
 typedef struct celg_nav_result {
     bool found;
     bool wrapped;
-    celg_cell_pos cell;
+    celg_cell_pos cell; /* Chunk navigation: top left of the selected span */
     celg_hit_kind hit;
     celg_group_id group;
     celg_chunk_id chunk;
+    size_t span_index; /* 0 unless a chunk was found */
 } celg_nav_result;
 
 celg_status celg_dir_delta(celg_dir dir, int32_t *out_dx, int32_t *out_dy);
@@ -514,7 +581,8 @@ celg_status celg_nav_step_cell(
     const celg_nav_options *options,
     celg_nav_result *out_result
 );
-/* Jumps to the best chunk in a direction. */
+/* Jumps to the best chunk in a direction, comparing every span of the origin
+   with every span of each candidate. */
 celg_status celg_nav_move_chunk(
     const celg_grid *grid,
     celg_chunk_id from,

@@ -30,7 +30,10 @@ typedef struct celg_chunk_slot {
     bool interactive;
     bool seq_compacted; /* Scratch for celg_internal_next_seq. */
     celg_group_id group;
-    celg_span span;
+    celg_rect_i32 bounds; /* Bounding box of all spans. */
+    celg_span span;       /* The only span, when span_count == 1. */
+    celg_span *spans;     /* Array of span_count spans, or NULL if there is one. */
+    size_t span_count;
     uint64_t order_seq;
     uint64_t tag;
     void *user_data;
@@ -69,6 +72,7 @@ typedef struct celg_hit_key {
     celg_hit_kind kind;
     uint64_t chunk_seq;
     uint32_t chunk_index;
+    size_t span_index;
 } celg_hit_key;
 
 /* --- Memory (celg_grid.c) ------------------------------------------------ */
@@ -127,8 +131,39 @@ static inline celg_group_id celg_internal_group_id(const celg_grid *grid, uint32
     return id;
 }
 
-/* Releases a live chunk slot, including its user data. */
+/* --- Chunks (celg_chunk.c) ------------------------------------------------ */
+
+static inline const celg_span *celg_internal_spans(const celg_chunk_slot *chunk)
+{
+    return chunk->spans != NULL ? chunk->spans : &chunk->span;
+}
+
+/* Recomputes the pixel rectangles of all spans. */
+void celg_internal_update_pixel_rects(const celg_grid *grid, celg_chunk_slot *chunk);
+
+/* Releases a live chunk slot, including its spans and user data. */
 void celg_internal_release_chunk(celg_grid *grid, uint32_t index);
+
+/* Converts a finite, non-negative pixel extent to the number of cells that
+   cover it, at least 1. CELG_ERR_OUT_OF_BOUNDS beyond INT32_MAX. */
+celg_status celg_internal_pixels_to_cells(float pixels, float cell_size, int32_t *out_cells);
+
+/* --- Validation ---------------------------------------------------------- */
+
+static inline bool celg_internal_valid_bounds(celg_rect_i32 bounds)
+{
+    return (bounds.w == 0 && bounds.h == 0) || (bounds.w > 0 && bounds.h > 0);
+}
+
+static inline bool celg_internal_valid_wrap_mode(celg_wrap_mode mode)
+{
+    return mode == CELG_WRAP_NONE || mode == CELG_WRAP_CELL;
+}
+
+static inline bool celg_internal_valid_user_data(const void *user_data, size_t size)
+{
+    return size == 0u || user_data != NULL;
+}
 
 /* --- Geometry ------------------------------------------------------------ */
 
@@ -157,10 +192,17 @@ bool celg_internal_clip_to_grid(const celg_grid *grid, celg_rect_i32 rect, celg_
 bool celg_internal_chunk_hittable(const celg_grid *grid, const celg_chunk_slot *chunk);
 
 /* True if the chunk / opaque background at this slot is a hit candidate for an
-   in-grid cell. */
-bool celg_internal_chunk_covers(const celg_grid *grid, uint32_t index, int32_t x, int32_t y);
+   in-grid cell. For chunks, *out_span is the top span on that cell. */
+bool celg_internal_chunk_covers(
+    const celg_grid *grid,
+    uint32_t index,
+    int32_t x,
+    int32_t y,
+    size_t *out_span
+);
 bool celg_internal_group_covers(const celg_grid *grid, uint32_t index, int32_t x, int32_t y);
 
+/* The chunk key has span_index 0: spans do not affect the order of chunks. */
 celg_hit_key celg_internal_chunk_key(const celg_grid *grid, uint32_t index);
 celg_hit_key celg_internal_group_key(const celg_grid *grid, uint32_t index);
 

@@ -1,4 +1,4 @@
-/* Phase 1 boundary cases. The private header is used for otherwise
+/* Boundary cases. The private header is used for otherwise
    unreachable counters, equal sequence numbers and slot capacity checks. */
 #include "celg_internal.h"
 #include "test_allocator.h"
@@ -52,7 +52,7 @@ static void test_arguments(void)
         for (int wrap = 0; wrap <= 2; ++wrap) {
             gd.layout_mode = (celg_layout_mode)layout;
             gd.wrap_mode = (celg_wrap_mode)wrap;
-            if (layout == 0 && wrap == 0) {
+            if (layout == 0 && wrap < 2) {
                 OK(celg_group_create(grid, &gd, NULL));
                 continue;
             }
@@ -63,8 +63,8 @@ static void test_arguments(void)
             CELG_CHECK(celg_group_id_eq(out, CELG_GROUP_NONE));
         }
     }
-    CELG_CHECK_EQ(celg_grid_group_count(grid), 1);
-    OK(celg_grid_get_groups(grid, &cd.group, 1, NULL));
+    CELG_CHECK_EQ(celg_grid_group_count(grid), 2);
+    CELG_CHECK_EQ(celg_grid_get_groups(grid, &cd.group, 1, NULL), CELG_ERR_BUFFER_TOO_SMALL);
     OK(celg_chunk_create(grid, &cd, NULL));
     OK(celg_chunk_create_from_pixels(grid, &cd, 0, 0, NULL));
     OK(celg_cursor_init(&cursor, INT32_MIN, INT32_MIN, 1));

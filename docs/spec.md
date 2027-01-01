@@ -488,6 +488,7 @@ celg_status celg_group_get_chunks(
   * Phase 2（`CELG_LAYOUT_CELL_SNAP`）では、各スパンの `pixel_rect` は `spans[i].cell_rect` と `(cell_w, cell_h)` からコア側で再算出して格納する。
   * `celg_chunk_info.span_count` は実スパン数（`>= 1`）、`celg_chunk_info.cell_rect` は全スパンの外接セル矩形（`int64_t` で計算し、外接幅または高さが `INT32_MAX` を超える場合は `CELG_ERR_OUT_OF_BOUNDS` として作成を拒否する）。`celg_chunk_info.pixel_rect` は外接 `cell_rect` から算出する。
   * 単一スパン（`span_count == 1`）はチャンクスロット内にインライン保持して追加確保を行わず、`span_count > 1` の場合のみグリッドのアロケータで動的確保する。
+  * `span_count * sizeof(celg_span)` が `size_t` をオーバーフローする場合は、配列を読み取らず `CELG_ERR_OUT_OF_MEMORY` を返す。
 * `celg_chunk_set_cell_rect`:
   * 複数スパンを持つチャンクに対しても使用可能とし、先頭スパンの `elem_offset` / `elem_length` を維持した単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。
 * `celg_chunk_create` / `celg_chunk_create_from_pixels` 失敗時:
@@ -580,11 +581,11 @@ celg_status celg_cursor_put_measured(
   * **トランザクション性（強い例外安全性）**: 仮想カーソル上で全 `Span` の計測・スパン配列構築・`user_data` コピー・スロット確保を完了してから一括コミットし `*cursor` を更新する。途中失敗時は `grid` と `*cursor` を一切変更せず、一時メモリをすべて解放する。
   * 計測ループ（`cur_off = desc->elem_offset`, `rem = desc->elem_length`、`rem > 0` の間継続）:
     * `CELG_WRAP_NONE` のとき `available_width_px = INFINITY` を渡す。
-    * `CELG_WRAP_CELL` のとき実効折り返し領域の残り列数 `rem_cols = region_right - sim.pos.x` を算出し、`rem_cols <= 0` なら自動改行して再評価。`available_width_px = min((double)rem_cols * (double)cell_w, (double)FLT_MAX)` を渡す。
+    * `CELG_WRAP_CELL` のとき実効折り返し領域の残り列数 `rem_cols = region_right - sim.pos.x` を算出し、`rem_cols <= 0` の場合、`cursor->origin.x >= region_right`（どの行にも余地がない）なら `CELG_ERR_OUT_OF_BOUNDS` を返し、そうでなければ自動改行して再評価する。`available_width_px = min((double)rem_cols * (double)cell_w, (double)FLT_MAX)` を渡す。
     * `measure(desc->user_data, desc->user_data_size, cur_off, rem, available_width_px, &mr, measure_ctx)` を呼び、非 `CELG_OK` が返った場合はそのステータスをそのまま返す。
     * `!isfinite(mr.width_px) || mr.width_px < 0.0f || !isfinite(mr.height_px) || mr.height_px < 0.0f || mr.elem_count > rem` は `CELG_ERR_INVALID_ARG`。
-    * `mr.elem_count == 0` の場合: 行途中（`sim.pos.x > sim.origin.x`）なら自動改行して再計測、行頭（`sim.pos.x == sim.origin.x`）なら `CELG_ERR_OUT_OF_BOUNDS` で安全中断する。
-    * `double` 精度切り上げ（§6.1 カバレッジ保護付き）で `(cells_w, cells_h)` を算出する。`CELG_WRAP_CELL` で行途中かつ `cells_w > rem_cols` の場合は配置せず自動改行して再計測する（行頭ならそのまま配置許容）。
+    * `mr.elem_count == 0` の場合（`CELG_WRAP_NONE` を含む）: 行途中（`sim.pos.x > sim.origin.x`）なら自動改行して再計測、行頭（`sim.pos.x == sim.origin.x`）なら `CELG_ERR_OUT_OF_BOUNDS` で安全中断する。
+    * `double` 精度切り上げ（§6.1 カバレッジ保護付き）で `(cells_w, cells_h)` を算出する。`CELG_WRAP_CELL` かつ `cells_w > rem_cols` の場合、`mr.width_px <= available_width_px` なら `available_width_px` の `float` 丸めによる 1 セル超過を防ぐため `cells_w = rem_cols` にクランプする（それ以外で、行途中なら配置せず自動改行して再計測、行頭ならそのまま配置許容）。
     * `Span`（`cell_rect = {sim.pos.x, sim.pos.y, cells_w, cells_h}`, `elem_offset = cur_off`, `elem_length = mr.elem_count`）を追加し、`sim.pos.x += cells_w`、`sim.current_line_height = max(sim.current_line_height, cells_h)`、`cur_off += mr.elem_count`、`rem -= mr.elem_count` と進める。
     * `CELG_WRAP_CELL` かつ `rem > 0` の場合は現在行分が完了したため、自動改行してから次行先頭で残り要素を継続計測する。
 

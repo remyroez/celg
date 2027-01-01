@@ -10,7 +10,7 @@ int main(void)
     celg_hit_result hit;
 
     CELG_CHECK_EQ(CELG_VERSION_MAJOR, 0);
-    CELG_CHECK_EQ(CELG_VERSION_MINOR, 1);
+    CELG_CHECK_EQ(CELG_VERSION_MINOR, 2);
     CELG_CHECK_EQ(CELG_VERSION_PATCH, 0);
 
     CELG_CHECK_EQ(celg_grid_create(&config, &grid), CELG_OK);

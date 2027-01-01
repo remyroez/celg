@@ -1,20 +1,12 @@
 #include "celg_internal.h"
 
-static bool valid_bounds(celg_rect_i32 bounds)
-{
-    return (bounds.w == 0 && bounds.h == 0) || (bounds.w > 0 && bounds.h > 0);
-}
-
 static celg_status check_modes(celg_layout_mode layout, celg_wrap_mode wrap)
 {
     if ((layout != CELG_LAYOUT_CELL_SNAP && layout != CELG_LAYOUT_PIXEL_CONTINUOUS) ||
-        (wrap != CELG_WRAP_NONE && wrap != CELG_WRAP_CELL)) {
+        !celg_internal_valid_wrap_mode(wrap)) {
         return CELG_ERR_INVALID_ARG;
     }
-    if (layout != CELG_LAYOUT_CELL_SNAP || wrap != CELG_WRAP_NONE) {
-        return CELG_ERR_UNSUPPORTED;
-    }
-    return CELG_OK;
+    return layout == CELG_LAYOUT_CELL_SNAP ? CELG_OK : CELG_ERR_UNSUPPORTED;
 }
 
 celg_group_desc celg_group_desc_default(void)
@@ -40,7 +32,7 @@ celg_status celg_group_create(
     if (out_id != NULL) {
         *out_id = CELG_GROUP_NONE;
     }
-    if (grid == NULL || desc == NULL || !valid_bounds(desc->bounds)) {
+    if (grid == NULL || desc == NULL || !celg_internal_valid_bounds(desc->bounds)) {
         return CELG_ERR_INVALID_ARG;
     }
     const celg_status mode_status = check_modes(desc->layout_mode, desc->wrap_mode);
@@ -166,7 +158,7 @@ static celg_status find_group(celg_grid *grid, celg_group_id id, celg_group_slot
 celg_status celg_group_set_bounds(celg_grid *grid, celg_group_id id, celg_rect_i32 bounds)
 {
     celg_group_slot *group = NULL;
-    if (!valid_bounds(bounds)) {
+    if (!celg_internal_valid_bounds(bounds)) {
         return CELG_ERR_INVALID_ARG;
     }
     const celg_status status = find_group(grid, id, &group);
@@ -202,6 +194,19 @@ celg_status celg_group_set_opaque(celg_grid *grid, celg_group_id id, bool opaque
     const celg_status status = find_group(grid, id, &group);
     if (status == CELG_OK) {
         group->opaque = opaque;
+    }
+    return status;
+}
+
+celg_status celg_group_set_wrap_mode(celg_grid *grid, celg_group_id id, celg_wrap_mode wrap_mode)
+{
+    celg_group_slot *group = NULL;
+    if (!celg_internal_valid_wrap_mode(wrap_mode)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    const celg_status status = find_group(grid, id, &group);
+    if (status == CELG_OK) {
+        group->wrap_mode = wrap_mode;
     }
     return status;
 }

@@ -285,9 +285,8 @@ celg_status celg_grid_resize(
     grid->cell_w = cell_w;
     grid->cell_h = cell_h;
     for (uint32_t i = 0u; i < grid->chunk_used; ++i) {
-        celg_chunk_slot *chunk = &grid->chunks[i];
-        if (chunk->alive) {
-            chunk->span.pixel_rect = celg_internal_pixel_rect(grid, chunk->span.cell_rect);
+        if (grid->chunks[i].alive) {
+            celg_internal_update_pixel_rects(grid, &grid->chunks[i]);
         }
     }
     return CELG_OK;

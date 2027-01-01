@@ -13,11 +13,30 @@ bool celg_internal_chunk_hittable(const celg_grid *grid, const celg_chunk_slot *
     return celg_group_id_is_none(chunk->group) || grid->groups[chunk->group.index - 1u].visible;
 }
 
-bool celg_internal_chunk_covers(const celg_grid *grid, uint32_t index, int32_t x, int32_t y)
+bool celg_internal_chunk_covers(
+    const celg_grid *grid,
+    uint32_t index,
+    int32_t x,
+    int32_t y,
+    size_t *out_span
+)
 {
     const celg_chunk_slot *chunk = &grid->chunks[index - 1u];
-    return celg_internal_rect_contains(chunk->span.cell_rect, x, y) &&
-           celg_internal_chunk_hittable(grid, chunk);
+    if (!celg_internal_rect_contains(chunk->bounds, x, y) ||
+        !celg_internal_chunk_hittable(grid, chunk)) {
+        return false;
+    }
+    /* Scan from the span that wins an overlap. */
+    const celg_span *spans = celg_internal_spans(chunk);
+    for (size_t i = 0u; i < chunk->span_count; ++i) {
+        const size_t at = grid->overlap_policy == CELG_OVERLAP_EARLIER_WINS
+            ? i : chunk->span_count - 1u - i;
+        if (celg_internal_rect_contains(spans[at].cell_rect, x, y)) {
+            *out_span = at;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool celg_internal_group_covers(const celg_grid *grid, uint32_t index, int32_t x, int32_t y)
@@ -36,7 +55,8 @@ celg_hit_key celg_internal_chunk_key(const celg_grid *grid, uint32_t index)
         .container_seq = chunk->order_seq,
         .kind = CELG_HIT_CHUNK,
         .chunk_seq = chunk->order_seq,
-        .chunk_index = index
+        .chunk_index = index,
+        .span_index = 0u
     };
     if (!celg_group_id_is_none(chunk->group)) {
         const celg_group_slot *group = &grid->groups[chunk->group.index - 1u];
@@ -54,7 +74,8 @@ celg_hit_key celg_internal_group_key(const celg_grid *grid, uint32_t index)
         .container_seq = group->order_seq,
         .kind = CELG_HIT_GROUP_BACKGROUND,
         .chunk_seq = 0u,
-        .chunk_index = 0u
+        .chunk_index = 0u,
+        .span_index = 0u
     };
     return key;
 }
@@ -79,7 +100,10 @@ bool celg_internal_key_precedes(celg_overlap_policy policy, celg_hit_key a, celg
     if (a.chunk_seq != b.chunk_seq) {
         return seq_precedes(policy, a.chunk_seq, b.chunk_seq);
     }
-    return a.chunk_index > b.chunk_index;
+    if (a.chunk_index != b.chunk_index) {
+        return a.chunk_index > b.chunk_index;
+    }
+    return a.span_index != b.span_index && seq_precedes(policy, a.span_index, b.span_index);
 }
 
 /* --- Results --------------------------------------------------------------- */
@@ -90,14 +114,22 @@ static celg_hit_result make_result(celg_hit_kind kind, int32_t x, int32_t y)
     return result;
 }
 
-static celg_hit_result chunk_result(const celg_grid *grid, uint32_t index, int32_t x, int32_t y)
+static celg_hit_result chunk_result(
+    const celg_grid *grid,
+    uint32_t index,
+    size_t span_index,
+    int32_t x,
+    int32_t y
+)
 {
     const celg_chunk_slot *chunk = &grid->chunks[index - 1u];
+    const celg_span *span = &celg_internal_spans(chunk)[span_index];
     celg_hit_result result = make_result(CELG_HIT_CHUNK, x, y);
     result.group = chunk->group;
     result.chunk = celg_internal_chunk_id(grid, index);
-    result.elem_offset = chunk->span.elem_offset;
-    result.elem_length = chunk->span.elem_length;
+    result.span_index = span_index;
+    result.elem_offset = span->elem_offset;
+    result.elem_length = span->elem_length;
     return result;
 }
 
@@ -111,9 +143,12 @@ static celg_hit_result group_result(const celg_grid *grid, uint32_t index, int32
 /* Recovers the priority of a result built by the two functions above. */
 static celg_hit_key result_key(const celg_grid *grid, const celg_hit_result *result)
 {
-    return result->kind == CELG_HIT_CHUNK
-        ? celg_internal_chunk_key(grid, result->chunk.index)
-        : celg_internal_group_key(grid, result->group.index);
+    if (result->kind != CELG_HIT_CHUNK) {
+        return celg_internal_group_key(grid, result->group.index);
+    }
+    celg_hit_key key = celg_internal_chunk_key(grid, result->chunk.index);
+    key.span_index = result->span_index;
+    return key;
 }
 
 /* --- Queries ---------------------------------------------------------------- */
@@ -180,8 +215,10 @@ celg_status celg_hit_test_cell(
         }
     }
     for (uint32_t i = 1u; i <= grid->chunk_used; ++i) {
-        if (celg_internal_chunk_covers(grid, i, cell_x, cell_y)) {
-            const celg_hit_key key = celg_internal_chunk_key(grid, i);
+        size_t span_index;
+        if (celg_internal_chunk_covers(grid, i, cell_x, cell_y, &span_index)) {
+            celg_hit_key key = celg_internal_chunk_key(grid, i);
+            key.span_index = span_index;
             if (best_index == 0u ||
                 celg_internal_key_precedes(grid->overlap_policy, key, best)) {
                 best = key;
@@ -193,7 +230,7 @@ celg_status celg_hit_test_cell(
     if (best_index == 0u) {
         *out_result = make_result(CELG_HIT_EMPTY_CELL, cell_x, cell_y);
     } else if (best.kind == CELG_HIT_CHUNK) {
-        *out_result = chunk_result(grid, best_index, cell_x, cell_y);
+        *out_result = chunk_result(grid, best_index, best.span_index, cell_x, cell_y);
     } else {
         *out_result = group_result(grid, best_index, cell_x, cell_y);
     }
@@ -275,11 +312,20 @@ celg_status celg_hit_test_cell_all(
             }
         }
         for (uint32_t i = 1u; i <= grid->chunk_used; ++i) {
-            if (celg_internal_chunk_covers(grid, i, cell_x, cell_y)) {
+            const celg_chunk_slot *chunk = &grid->chunks[i - 1u];
+            if (!celg_internal_rect_contains(chunk->bounds, cell_x, cell_y) ||
+                !celg_internal_chunk_hittable(grid, chunk)) {
+                continue;
+            }
+            const celg_span *spans = celg_internal_spans(chunk);
+            for (size_t j = 0u; j < chunk->span_count; ++j) {
+                if (!celg_internal_rect_contains(spans[j].cell_rect, cell_x, cell_y)) {
+                    continue;
+                }
                 ++total;
                 if (capacity > 0u) {
                     insert_hit(grid, out_hits, capacity, &count,
-                               chunk_result(grid, i, cell_x, cell_y));
+                               chunk_result(grid, i, j, cell_x, cell_y));
                 }
             }
         }
