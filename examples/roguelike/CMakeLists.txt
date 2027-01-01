@@ -8,7 +8,13 @@ else()
     set(sdl_targets PkgConfig::SDL_DEPS)
 endif()
 
-add_executable(celg_roguelike main.cpp)
+add_executable(celg_roguelike
+    bitmap_font.cpp
+    game.cpp
+    main.cpp
+    renderer.cpp
+    smoke.cpp
+    ui.cpp)
 set_target_properties(celg_roguelike PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
