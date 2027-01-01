@@ -1,0 +1,162 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-core:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compiler: [gcc, clang]
+    env:
+      CC: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build and test the C11 core
+        run: |
+          for cfg in Debug Release; do
+            dir="build/core-only-${cfg,,}"
+            cmake -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE="$cfg" \
+              -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON
+            cmake --build "$dir"
+            ctest --test-dir "$dir" --output-on-failure
+          done
+      - name: Check strict ISO C11 compilation and linkage
+        run: |
+          "$CC" -std=c11 -pedantic-errors -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror \
+            -Iinclude -Isrc src/celg_*.c tests/test_core.c -lm -o build/strict_core
+          ./build/strict_core
+      - name: Check mutable storage and exported ELF symbols
+        shell: bash
+        run: |
+          lib=build/core-only-debug/libcelg.a
+          nm --defined-only "$lib" | awk '
+            $2 ~ /^[DBCdb]$/ { print "Mutable symbol:", $0; bad = 1 }
+            END { exit bad }
+          '
+          nm -g --defined-only "$lib" | awk '
+            NF >= 3 {
+              count++
+              if ($2 != "T" || $3 !~ /^celg_/) { print "Unexpected export:", $0; bad = 1 }
+            }
+            END { exit (bad || !count) }
+          '
+      - name: Link a C++20 consumer
+        run: |
+          cat > build/header.cpp <<'CPP'
+          #include <celg/celg.h>
+          int main() { (void)celg_grid_config_default(); }
+          CPP
+          c++ -std=c++20 -pedantic-errors -Wall -Wextra -Werror -Iinclude \
+            build/header.cpp build/core-only-debug/libcelg.a -lm -o build/header
+          ./build/header
+
+  linux-sanitize:
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Test with ASan and UBSan
+        run: |
+          cmake -B build/core-sanitize -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCELG_ENABLE_SANITIZERS=ON -DCELG_BUILD_EXAMPLES=OFF \
+            -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON
+          cmake --build build/core-sanitize
+          ctest --test-dir build/core-sanitize --output-on-failure
+
+  linux-examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.1
+        with:
+          extra_nix_config: experimental-features = nix-command flakes
+      - name: Build and test in the development shell
+        run: |
+          # Expand preset names inside the development shell.
+          # shellcheck disable=SC2016
+          nix develop -c bash -lc '
+            set -euo pipefail
+            for preset in debug release; do
+              cmake --preset "$preset"
+              cmake --build --preset "$preset"
+              ctest --preset "$preset"
+            done
+            cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF \
+              -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON
+            cmake --build build/core-only
+            ctest --test-dir build/core-only --output-on-failure
+            cmake --preset sanitize
+            cmake --build --preset sanitize
+            # Ignore process-lifetime allocations in Linux font libraries.
+            ASAN_OPTIONS=detect_leaks=0 ctest --preset sanitize
+            ./build/debug/examples/roguelike/celg_roguelike --headless-smoke
+            ./build/debug/examples/console_ui/celg_console_ui --headless-smoke
+          '
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.1
+        with:
+          extra_nix_config: experimental-features = nix-command flakes
+      - name: Build and test in the development shell
+        run: |
+          # Expand preset names inside the development shell.
+          # shellcheck disable=SC2016
+          nix develop -c bash -lc '
+            set -euo pipefail
+            for preset in debug sanitize release; do
+              cmake --preset "$preset"
+              cmake --build --preset "$preset"
+              ctest --preset "$preset"
+            done
+            cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF \
+              -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON
+            cmake --build build/core-only
+            ctest --test-dir build/core-only --output-on-failure
+          '
+
+  windows-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: cmake -B build/core-only -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build build/core-only --config Debug
+      - run: ctest --test-dir build/core-only --build-config Debug --output-on-failure
+      - run: cmake --build build/core-only --config Release
+      - run: ctest --test-dir build/core-only --build-config Release --output-on-failure
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build fonts-dejavu-core
+      - uses: emscripten-core/setup-emsdk@v16
+      - uses: actions/cache@v6.1.0
+        with:
+          path: build/web-deps
+          key: web-deps-${{ runner.os }}-${{ hashFiles('cmake/EmscriptenDeps.cmake') }}
+      - run: ./tools/build-web.sh
+      - name: Verify demo files
+        run: |
+          test -f dist/.nojekyll
+          for file in dist/{index.html,style.css,LICENSES-FONTS.txt} dist/{roguelike,console_ui}/index.{html,js,wasm,data}; do
+            test -s "$file" || { echo "Missing or empty: $file"; exit 1; }
+          done

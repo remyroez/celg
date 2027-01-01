@@ -1,0 +1,70 @@
+name: Release
+
+"on":
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Validate the tag against CMake and the public header
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a vX.Y.Z tag"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          cmake_version=$(awk '/^project\(celg VERSION / { print $3 }' CMakeLists.txt)
+          header_version=$(awk '
+            $1 == "#define" { value[$2] = $3 }
+            END { print value["CELG_VERSION_MAJOR"] "." value["CELG_VERSION_MINOR"] "." value["CELG_VERSION_PATCH"] }
+          ' include/celg/celg.h)
+          if ! [[ "$VERSION" == "$cmake_version" && "$VERSION" == "$header_version" ]]; then
+            echo "Version mismatch: tag=$TAG CMake=$cmake_version header=$header_version"
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build and test the release core
+        run: |
+          cmake -B build/core-only -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON
+          cmake --build build/core-only
+          ctest --test-dir build/core-only --output-on-failure
+      - name: Package tagged sources
+        run: |
+          git archive --format=tar.gz --prefix="celg-${TAG}/" "${TAG}" -o "celg-${TAG}.tar.gz"
+          sha256sum "celg-${TAG}.tar.gz" > SHA256SUMS.txt
+      - name: Prepare release notes
+        run: |
+          awk -v heading="[$VERSION]" '
+            /^## / { selected = ($2 == heading); next }
+            selected { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "celg $TAG source release." > release-notes.md
+          fi
+          cat >> release-notes.md <<'NOTES'
+
+          [Live demos](https://remyroez.github.io/celg/) · [Roguelike](https://remyroez.github.io/celg/roguelike/) · [Console UI](https://remyroez.github.io/celg/console_ui/)
+          NOTES
+      - name: Publish or update the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" > /dev/null; then
+            gh release upload "$TAG" "celg-${TAG}.tar.gz" SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "celg $TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "celg-${TAG}.tar.gz" SHA256SUMS.txt \
+              --verify-tag --title "celg $TAG" --notes-file release-notes.md
+          fi
