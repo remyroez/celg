@@ -52,18 +52,16 @@ static void test_arguments(void)
         for (int wrap = 0; wrap <= 2; ++wrap) {
             gd.layout_mode = (celg_layout_mode)layout;
             gd.wrap_mode = (celg_wrap_mode)wrap;
-            if (layout == 0 && wrap < 2) {
+            if (layout < 2 && wrap < 2) {
                 OK(celg_group_create(grid, &gd, NULL));
                 continue;
             }
             celg_group_id out = {1, 1};
-            const celg_status expected = layout == 2 || wrap == 2
-                ? CELG_ERR_INVALID_ARG : CELG_ERR_UNSUPPORTED;
-            CELG_CHECK_EQ(celg_group_create(grid, &gd, &out), expected);
+            CELG_CHECK_EQ(celg_group_create(grid, &gd, &out), CELG_ERR_INVALID_ARG);
             CELG_CHECK(celg_group_id_eq(out, CELG_GROUP_NONE));
         }
     }
-    CELG_CHECK_EQ(celg_grid_group_count(grid), 2);
+    CELG_CHECK_EQ(celg_grid_group_count(grid), 4);
     CELG_CHECK_EQ(celg_grid_get_groups(grid, &cd.group, 1, NULL), CELG_ERR_BUFFER_TOO_SMALL);
     OK(celg_chunk_create(grid, &cd, NULL));
     OK(celg_chunk_create_from_pixels(grid, &cd, 0, 0, NULL));

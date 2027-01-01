@@ -275,12 +275,11 @@ static void test_group_validation(void)
         CELG_CHECK_EQ(celg_group_set_bounds(grid, valid, bad_bounds[i]), CELG_ERR_INVALID_ARG);
     }
 
-    /* Reserved for later phases versus plain garbage. */
+    /* Every defined mode versus plain garbage. */
     celg_group_desc d = good;
     d.layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS;
-    id = valid;
-    CELG_CHECK_EQ(celg_group_create(grid, &d, &id), CELG_ERR_UNSUPPORTED);
-    CELG_CHECK(celg_group_id_is_none(id));
+    CELG_CHECK_EQ(celg_group_create(grid, &d, &id), CELG_OK);
+    CHECK_OK(celg_group_destroy(grid, id));
     d = good;
     d.wrap_mode = CELG_WRAP_CELL;
     CHECK_OK(celg_group_create(grid, &d, &id));
@@ -1966,7 +1965,7 @@ static void test_cursor_settings(void)
     CELG_CHECK_EQ(celg_cursor_set_wrap_mode(&c, (celg_wrap_mode)2), CELG_ERR_INVALID_ARG);
     CELG_CHECK_EQ(celg_cursor_set_wrap_mode(NULL, CELG_WRAP_CELL), CELG_ERR_INVALID_ARG);
     CHECK_OK(celg_cursor_set_line_advance_mode(&c, CELG_LINE_ADVANCE_FIXED));
-    CELG_CHECK_EQ(celg_cursor_set_line_advance_mode(&c, (celg_line_advance_mode)2),
+    CELG_CHECK_EQ(celg_cursor_set_line_advance_mode(&c, (celg_line_advance_mode)3),
                   CELG_ERR_INVALID_ARG);
     CELG_CHECK_EQ(celg_cursor_set_line_advance_mode(NULL, CELG_LINE_ADVANCE_FIXED),
                   CELG_ERR_INVALID_ARG);
@@ -1975,7 +1974,7 @@ static void test_cursor_settings(void)
     broken.wrap_mode = (celg_wrap_mode)2;
     CELG_CHECK_EQ(celg_cursor_put_cells(grid, &broken, &chunk, 1, 1, &id), CELG_ERR_INVALID_ARG);
     broken = c;
-    broken.advance_mode = (celg_line_advance_mode)2;
+    broken.advance_mode = (celg_line_advance_mode)3;
     CELG_CHECK_EQ(celg_cursor_put_cells(grid, &broken, &chunk, 1, 1, &id), CELG_ERR_INVALID_ARG);
     CELG_CHECK_EQ(celg_grid_chunk_count(grid), 0);
     celg_grid_destroy(grid);
@@ -2610,6 +2609,1161 @@ static void test_span_navigation(void)
     celg_grid_destroy(grid);
 }
 
+/* --- Phase 3: pixel-continuous chunks ------------------------------------------ */
+
+static celg_grid *make_pixel_grid(tracker *t, float cell_w, float cell_h)
+{
+    celg_grid_config config = t != NULL ? tracked_config(t) : celg_grid_config_default();
+    celg_grid *grid = NULL;
+    config.cols = 20;
+    config.rows = 10;
+    config.cell_w = cell_w;
+    config.cell_h = cell_h;
+    CHECK_OK(celg_grid_create(&config, &grid));
+    return grid;
+}
+
+static celg_chunk_id add_pixels(celg_grid *grid, celg_group_id group, celg_rect_f32 rect)
+{
+    celg_chunk_desc desc = celg_chunk_desc_default();
+    celg_chunk_id id;
+    desc.group = group;
+    CHECK_OK(celg_chunk_create_pixel_rect(grid, &desc, rect, &id));
+    return id;
+}
+
+static celg_hit_result pixel_hit(const celg_grid *grid, float px, float py)
+{
+    celg_hit_result hit;
+    CHECK_OK(celg_hit_test_pixel(grid, px, py, &hit));
+    return hit;
+}
+
+static celg_chunk_id pixel_chunk(const celg_grid *grid, float px, float py)
+{
+    return pixel_hit(grid, px, py).chunk;
+}
+
+static void test_pixel_rect_to_cells(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const struct {
+        celg_rect_f32 in;
+        celg_rect_i32 out;
+    } good[] = {
+        {{0, 0, 10, 20}, {0, 0, 1, 1}},
+        {{9.5f, 19.5f, 1, 1}, {0, 0, 2, 2}},
+        {{10, 20, 10.001f, 20}, {1, 1, 2, 1}},
+        {{-0.5f, -20, 0.5f, 20}, {-1, -1, 1, 1}},
+        {{20, 40, 0, 0}, {2, 2, 1, 1}}, /* Empty: the cell of its corner. */
+        {{25, 45, 0, 0}, {2, 2, 1, 1}},
+        {{1e9f, 0, 1e-30f, 1}, {100000000, 0, 1, 1}}, /* The width vanishes in the sum. */
+        {{-2147483648.0f * 10.0f, 0, 1, 1}, {INT32_MIN, 0, 1, 1}}
+    };
+    const celg_rect_f32 bad[] = {
+        {NAN, 0, 1, 1}, {0, INFINITY, 1, 1}, {0, 0, NAN, 1}, {0, 0, 1, INFINITY},
+        {0, 0, -1, 1}, {0, 0, 1, -0.5f}
+    };
+    const celg_rect_f32 outside[] = {
+        {2147483648.0f * 10.0f, 0, 0, 1}, {-2147484000.0f * 10.0f, 0, 1, 1},
+        {0, 0, 2147483648.0f * 10.0f, 1}, {0, FLT_MAX, 1, FLT_MAX}, {0, 0, 1, FLT_MAX}
+    };
+    celg_rect_i32 cells = {7, 7, 7, 7};
+    celg_chunk_id id = {1u, 1u};
+    const celg_chunk_desc desc = celg_chunk_desc_default();
+
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        CELG_CHECK_EQ(celg_pixel_rect_to_cells(grid, bad[i], &cells), CELG_ERR_INVALID_ARG);
+        CELG_CHECK_EQ(celg_chunk_create_pixel_rect(grid, &desc, bad[i], &id),
+                      CELG_ERR_INVALID_ARG);
+        CELG_CHECK(celg_chunk_id_is_none(id));
+    }
+    for (size_t i = 0; i < sizeof outside / sizeof outside[0]; ++i) {
+        CELG_CHECK_EQ(celg_pixel_rect_to_cells(grid, outside[i], &cells), CELG_ERR_OUT_OF_BOUNDS);
+        CELG_CHECK_EQ(celg_chunk_create_pixel_rect(grid, &desc, outside[i], NULL),
+                      CELG_ERR_OUT_OF_BOUNDS);
+    }
+    CELG_CHECK_EQ(celg_pixel_rect_to_cells(NULL, good[0].in, &cells), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_pixel_rect_to_cells(grid, good[0].in, NULL), CELG_ERR_INVALID_ARG);
+    CHECK_RECT(cells, 7, 7, 7, 7);
+    for (size_t i = 0; i < sizeof good / sizeof good[0]; ++i) {
+        CHECK_OK(celg_pixel_rect_to_cells(grid, good[i].in, &cells));
+        CHECK_RECT(cells, good[i].out.x, good[i].out.y, good[i].out.w, good[i].out.h);
+    }
+    celg_grid_destroy(grid);
+
+    /* Cell sizes that are not exact: the right edge is always covered, and by
+       no more than one cell. */
+    grid = make_pixel_grid(NULL, 0.1f, 1.1f);
+    for (int i = 0; i < 2000; ++i) {
+        const celg_rect_f32 rect = {(float)i * 0.1f, 0.0f, (float)(i % 7 + 1) * 0.1f, 1.1f};
+        CHECK_OK(celg_pixel_rect_to_cells(grid, rect, &cells));
+        const double right = (double)rect.x + (double)rect.w;
+        CELG_CHECK((double)cells.x * (double)0.1f <= (double)rect.x);
+        CELG_CHECK((double)(cells.x + cells.w) * (double)0.1f >= right);
+        CELG_CHECK((double)(cells.x + cells.w - 1) * (double)0.1f < right);
+        CELG_CHECK(cells.y == 0 && cells.h == 1);
+    }
+    celg_grid_destroy(grid);
+}
+
+static void test_pixel_chunks(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    celg_chunk_desc desc = celg_chunk_desc_default();
+    celg_chunk_info info;
+    celg_chunk_id id;
+    celg_span out[2];
+    /* The bogus cell rectangles must be ignored. */
+    const celg_span spans[] = {
+        {{0, 0, -1, 0}, {12.5f, 3.0f, 20.0f, 9.5f}, 4, 5},
+        {{9, 9, 9, 9}, {5.25f, 15.0f, 1.5f, 12.0f}, 9, 2}
+    };
+
+    desc.cell_rect = (celg_rect_i32){0, 0, 0, 0};
+    desc.z_order = -3;
+    CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, spans, 2, &id));
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CELG_CHECK_EQ(info.layout_mode, CELG_LAYOUT_PIXEL_CONTINUOUS);
+    CELG_CHECK(info.span_count == 2 && info.z_order == -3);
+    CHECK_RECT(info.cell_rect, 0, 0, 4, 2);
+    CHECK_RECT(info.pixel_rect, 5.25f, 3.0f, 27.25f, 24.0f);
+    CHECK_OK(celg_chunk_get_spans(grid, id, out, 2, NULL));
+    CHECK_RECT(out[0].cell_rect, 1, 0, 3, 1);
+    CHECK_RECT(out[1].cell_rect, 0, 0, 1, 2);
+    CHECK_RECT(out[1].pixel_rect, 5.25f, 15.0f, 1.5f, 12.0f);
+    CELG_CHECK(out[1].elem_offset == 9 && out[1].elem_length == 2);
+
+    /* The setters switch the mode and keep the first element range. */
+    CHECK_OK(celg_chunk_set_pixel_rect(grid, id, (celg_rect_f32){31.0f, 41.0f, 0.1f, 0.3f}));
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CHECK_RECT(info.cell_rect, 3, 2, 1, 1);
+    CHECK_RECT(info.pixel_rect, 31.0f, 41.0f, 0.1f, 0.3f); /* Exact for one span. */
+    CELG_CHECK_EQ(info.span_count, 1);
+    CHECK_OK(celg_chunk_set_cell_rect(grid, id, (celg_rect_i32){2, 1, 2, 1}));
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CELG_CHECK_EQ(info.layout_mode, CELG_LAYOUT_CELL_SNAP);
+    CHECK_RECT(info.pixel_rect, 20.0f, 20.0f, 20.0f, 20.0f);
+
+    /* Failures leave the chunk alone. */
+    const celg_rect_f32 far_away = {FLT_MAX, 0, 1, 1};
+    CELG_CHECK_EQ(celg_chunk_set_pixel_rect(grid, id, far_away), CELG_ERR_OUT_OF_BOUNDS);
+    CELG_CHECK_EQ(celg_chunk_set_pixel_rect(grid, id, (celg_rect_f32){0, 0, NAN, 1}),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_chunk_set_pixel_rect(NULL, id, spans[0].pixel_rect), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_chunk_set_pixel_rect(grid, CELG_CHUNK_NONE, spans[0].pixel_rect),
+                  CELG_ERR_INVALID_HANDLE);
+    CHECK_OK(celg_chunk_get_spans(grid, id, out, 1, NULL));
+    CHECK_RECT(out[0].cell_rect, 2, 1, 2, 1);
+    CELG_CHECK(out[0].elem_offset == 4 && out[0].elem_length == 5);
+    CHECK_OK(celg_chunk_set_z_order(grid, id, INT32_MAX));
+    CELG_CHECK_EQ(celg_chunk_set_z_order(grid, CELG_CHUNK_NONE, 0), CELG_ERR_INVALID_HANDLE);
+    CELG_CHECK_EQ(celg_chunk_set_z_order(NULL, id, 0), CELG_ERR_INVALID_ARG);
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CELG_CHECK_EQ(info.z_order, INT32_MAX);
+
+    /* Each span fits, but the bounding box does not. Bad spans come first. */
+    celg_span wide[] = {
+        {.pixel_rect = {-2e10f, 0, 1, 1}}, {.pixel_rect = {2e10f, 0, 1, 1}}, {{0}, {0}, 0, 0}
+    };
+    CELG_CHECK_EQ(celg_chunk_create_pixel_spans(grid, &desc, wide, 2, &id), CELG_ERR_OUT_OF_BOUNDS);
+    CELG_CHECK(celg_chunk_id_is_none(id));
+    wide[2].pixel_rect.w = -1.0f;
+    CELG_CHECK_EQ(celg_chunk_create_pixel_spans(grid, &desc, wide, 3, &id), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_chunk_create_pixel_spans(grid, &desc, spans, 0, &id), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_chunk_create_pixel_spans(grid, &desc, NULL, 1, &id), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_chunk_create_pixel_spans(
+                      grid, &desc, spans, SIZE_MAX / sizeof(celg_span) + 1u, &id),
+                  CELG_ERR_OUT_OF_MEMORY);
+    CELG_CHECK_EQ(celg_chunk_create_pixel_rect(grid, NULL, spans[0].pixel_rect, &id),
+                  CELG_ERR_INVALID_ARG);
+    desc.group = (celg_group_id){9u, 9u};
+    CELG_CHECK_EQ(celg_chunk_create_pixel_rect(grid, &desc, spans[0].pixel_rect, &id),
+                  CELG_ERR_INVALID_HANDLE);
+    CELG_CHECK_EQ(celg_grid_chunk_count(grid), 1);
+    celg_grid_destroy(grid);
+}
+
+static void test_pixel_chunk_memory(void)
+{
+    const celg_span spans[] = {{.pixel_rect = {0, 0, 5, 5}}, {.pixel_rect = {9, 9, 5, 5}}};
+    celg_chunk_desc desc = celg_chunk_desc_default();
+    desc.user_data = "data";
+    desc.user_data_size = 5;
+
+    /* User data, spans, slots: any failure restores the exact footprint. */
+    for (size_t fail = 1; fail <= 3; ++fail) {
+        tracker t = {0};
+        celg_grid *grid = make_pixel_grid(&t, 10.0f, 20.0f);
+        const size_t bytes = t.bytes;
+        t.fail_at = t.calls + fail;
+        CELG_CHECK_EQ(celg_chunk_create_pixel_spans(grid, &desc, spans, 2, NULL),
+                      CELG_ERR_OUT_OF_MEMORY);
+        CELG_CHECK(t.live == 1 && t.bytes == bytes);
+        CELG_CHECK(grid->chunk_capacity == 0u && grid->chunk_used == 0u && grid->next_seq == 1u);
+        celg_grid_destroy(grid);
+        CELG_CHECK_EQ(t.live, 0);
+    }
+
+    tracker t = {0};
+    celg_grid *grid = make_pixel_grid(&t, 10.0f, 20.0f);
+    celg_chunk_id id;
+    desc.user_data_size = 0;
+    CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, spans, 2, &id));
+    const size_t bytes = t.bytes;
+    const size_t calls = t.calls;
+    (void)add_pixels(grid, CELG_GROUP_NONE, spans[0].pixel_rect);
+    CELG_CHECK_EQ(t.calls, calls); /* A single span is stored inline. */
+    CHECK_OK(celg_chunk_set_pixel_rect(grid, id, spans[1].pixel_rect));
+    CELG_CHECK(t.calls == calls && t.bytes == bytes - sizeof spans);
+    celg_grid_destroy(grid);
+    CELG_CHECK_EQ(t.live, 0);
+}
+
+static void test_pixel_resize(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const celg_chunk_id snapped = add_chunk(grid, CELG_GROUP_NONE, 1, 2, 3, 4);
+    const celg_span spans[] = {
+        {.pixel_rect = {15, 15, 20, 20}}, {.pixel_rect = {-1e6f, 0, 1, 1}}
+    };
+    const celg_chunk_desc desc = celg_chunk_desc_default();
+    celg_chunk_info info;
+    celg_chunk_id id;
+    celg_span out[2];
+    CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, spans, 2, &id));
+
+    CHECK_OK(celg_grid_resize(grid, 30, 15, 5.0f, 5.0f));
+    CHECK_OK(celg_chunk_get_info(grid, snapped, &info));
+    CHECK_RECT(info.cell_rect, 1, 2, 3, 4);
+    CHECK_RECT(info.pixel_rect, 5.0f, 10.0f, 15.0f, 20.0f);
+    CHECK_OK(celg_chunk_get_spans(grid, id, out, 2, NULL));
+    CHECK_RECT(out[0].cell_rect, 3, 3, 4, 4);
+    CHECK_RECT(out[0].pixel_rect, 15.0f, 15.0f, 20.0f, 20.0f);
+    CHECK_RECT(out[1].cell_rect, -200000, 0, 1, 1);
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CHECK_RECT(info.cell_rect, -200000, 0, 200007, 7);
+
+    /* 1e-6: a span out of range. 4.6567e-4: only their bounding box. */
+    const float too_small[] = {1e-6f, 4.6567e-4f};
+    for (size_t i = 0; i < 2; ++i) {
+        celg_rect_i32 cells;
+        celg_grid *probe = make_pixel_grid(NULL, too_small[i], 5.0f);
+        CELG_CHECK_EQ(celg_pixel_rect_to_cells(probe, spans[1].pixel_rect, &cells),
+                      i == 0 ? CELG_ERR_OUT_OF_BOUNDS : CELG_OK);
+        celg_grid_destroy(probe);
+
+        CELG_CHECK_EQ(celg_grid_resize(grid, 9, 9, too_small[i], 7.0f), CELG_ERR_OUT_OF_BOUNDS);
+        celg_grid_metrics metrics;
+        CHECK_OK(celg_grid_get_metrics(grid, &metrics));
+        CELG_CHECK(metrics.cols == 30 && metrics.rows == 15);
+        CELG_CHECK(metrics.cell_w == 5.0f && metrics.cell_h == 5.0f);
+        CHECK_OK(celg_chunk_get_info(grid, snapped, &info));
+        CHECK_RECT(info.pixel_rect, 5.0f, 10.0f, 15.0f, 20.0f);
+        CHECK_OK(celg_chunk_get_info(grid, id, &info));
+        CHECK_RECT(info.cell_rect, -200000, 0, 200007, 7);
+        CHECK_OK(celg_chunk_get_spans(grid, id, out, 2, NULL));
+        CHECK_RECT(out[0].cell_rect, 3, 3, 4, 4);
+        CHECK_RECT(out[1].cell_rect, -200000, 0, 1, 1);
+    }
+    /* Dead chunks do not count. */
+    CHECK_OK(celg_chunk_destroy(grid, id));
+    CHECK_OK(celg_grid_resize(grid, 9, 9, 1e-6f, 7.0f));
+    celg_grid_destroy(grid);
+}
+
+static void test_pixel_hits(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    celg_hit_result hits[4];
+    size_t total;
+
+    /* [12.5, 27.5) x [5, 15): cells 1 and 2 of row 0. */
+    const celg_chunk_id a = add_pixels(grid, CELG_GROUP_NONE, (celg_rect_f32){12.5f, 5, 15, 10});
+    CELG_CHECK(celg_chunk_id_eq(pixel_chunk(grid, 12.5f, 5.0f), a));
+    CELG_CHECK_EQ(pixel_hit(grid, nextafterf(12.5f, 0.0f), 5.0f).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK_EQ(pixel_hit(grid, 12.5f, nextafterf(5.0f, 0.0f)).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK(celg_chunk_id_eq(
+        pixel_chunk(grid, nextafterf(27.5f, 0.0f), nextafterf(15.0f, 0.0f)), a));
+    CELG_CHECK_EQ(pixel_hit(grid, 27.5f, 10.0f).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK_EQ(pixel_hit(grid, 20.0f, 15.0f).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK_EQ(pixel_hit(grid, 27.5f, 10.0f).cell.x, 2);
+    check_chunk_hit(grid, 1, 0, a);
+    check_chunk_hit(grid, 2, 0, a);
+    CELG_CHECK_EQ(hit_at(grid, 3, 0).kind, CELG_HIT_EMPTY_CELL);
+
+    /* Side by side within cell 2: the later one owns the cell, not the pixels. */
+    const celg_chunk_id b = add_pixels(grid, CELG_GROUP_NONE, (celg_rect_f32){27.5f, 5, 1, 10});
+    check_chunk_hit(grid, 2, 0, b);
+    CELG_CHECK(celg_chunk_id_eq(pixel_chunk(grid, 27.0f, 10.0f), a));
+    CELG_CHECK(celg_chunk_id_eq(pixel_chunk(grid, 27.5f, 10.0f), b));
+    CHECK_OK(celg_hit_test_cell_all(grid, 2, 0, NULL, 0, &total));
+    CELG_CHECK_EQ(total, 2);
+    CHECK_OK(celg_hit_test_pixel_all(grid, 27.0f, 10.0f, hits, 4, &total));
+    CELG_CHECK(total == 1 && celg_chunk_id_eq(hits[0].chunk, a) && hits[0].cell.x == 2);
+
+    /* Empty rectangles occupy a cell, but no pixel. */
+    const celg_chunk_id empty = add_pixels(grid, CELG_GROUP_NONE, (celg_rect_f32){55, 5, 0, 10});
+    check_chunk_hit(grid, 5, 0, empty);
+    CELG_CHECK_EQ(pixel_hit(grid, 55.0f, 5.0f).kind, CELG_HIT_EMPTY_CELL);
+
+    /* CELL_SNAP chunks and backgrounds still fill whole cells. */
+    const celg_group_id window = add_group(grid, (celg_rect_i32){2, 0, 2, 1}, 0, true);
+    const celg_chunk_id snapped = add_chunk(grid, window, 3, 0, 1, 1);
+    const celg_chunk_id inner = add_pixels(grid, window, (celg_rect_f32){22, 2, 3, 3});
+    CELG_CHECK(celg_chunk_id_eq(pixel_chunk(grid, 39.9f, 19.9f), snapped));
+    CHECK_OK(celg_hit_test_pixel_all(grid, 24.0f, 5.0f, hits, 4, &total));
+    CELG_CHECK(total == 2 && hits[0].kind == CELG_HIT_GROUP_BACKGROUND);
+    CELG_CHECK(celg_chunk_id_eq(hits[1].chunk, a));
+    CHECK_OK(celg_hit_test_pixel_all(grid, 24.0f, 4.0f, hits, 4, &total));
+    CELG_CHECK(total == 2 && celg_chunk_id_eq(hits[0].chunk, inner));
+    CELG_CHECK_EQ(hits[1].kind, CELG_HIT_GROUP_BACKGROUND);
+
+    /* The array rules, and points outside the grid. */
+    CELG_CHECK_EQ(celg_hit_test_pixel_all(grid, 24.0f, 5.0f, hits, 1, &total),
+                  CELG_ERR_BUFFER_TOO_SMALL);
+    CELG_CHECK(total == 2 && hits[0].kind == CELG_HIT_GROUP_BACKGROUND);
+    CELG_CHECK_EQ(celg_hit_test_pixel_all(grid, 0, 0, NULL, 1, &total), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_hit_test_pixel_all(NULL, 0, 0, hits, 4, &total), CELG_ERR_INVALID_ARG);
+    (void)add_pixels(grid, CELG_GROUP_NONE, (celg_rect_f32){-5, -5, 1000, 1000});
+    const float outside[][2] = {{-0.5f, 0}, {200, 0}, {0, 200}, {NAN, 0}, {0, INFINITY}};
+    for (size_t i = 0; i < sizeof outside / sizeof outside[0]; ++i) {
+        total = 9;
+        CHECK_OK(celg_hit_test_pixel_all(grid, outside[i][0], outside[i][1], hits, 4, &total));
+        CELG_CHECK_EQ(total, 0);
+        CELG_CHECK_EQ(pixel_hit(grid, outside[i][0], outside[i][1]).kind, CELG_HIT_NONE);
+    }
+    celg_grid_clear(grid);
+
+    /* Overlapping spans are told apart by pixel. */
+    const celg_span spans[] = {
+        {.pixel_rect = {0, 0, 6, 9}, .elem_offset = 3, .elem_length = 4},
+        {.pixel_rect = {4, 0, 5, 9}, .elem_offset = 7, .elem_length = 1}
+    };
+    const celg_chunk_desc desc = celg_chunk_desc_default();
+    CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, spans, 2, NULL));
+    const celg_hit_result first = pixel_hit(grid, 3.5f, 0.0f);
+    CELG_CHECK(first.span_index == 0 && first.elem_offset == 3 && first.elem_length == 4);
+    CELG_CHECK_EQ(pixel_hit(grid, 4.0f, 0.0f).span_index, 1);
+    CHECK_OK(celg_hit_test_pixel_all(grid, 5.0f, 0.0f, hits, 4, &total));
+    CELG_CHECK(total == 2 && hits[0].span_index == 1 && hits[1].span_index == 0);
+    celg_grid_destroy(grid);
+}
+
+/* --- Phase 3: pixel-continuous cursor --------------------------------------------- */
+
+static void test_pixel_cursor_setup(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const celg_vec2_f32 origin = {-5.5f, 41.0f};
+    const celg_rect_f32 bounds = {1.0f, 2.0f, 30.0f, 40.0f};
+    const celg_rect_f32 unlimited = {0, 0, 0, 0};
+    celg_cursor c;
+
+    CHECK_OK(celg_cursor_init_pixels(grid, origin, bounds, 2, CELG_WRAP_CELL, &c));
+    CELG_CHECK_EQ(c.layout_mode, CELG_LAYOUT_PIXEL_CONTINUOUS);
+    CELG_CHECK(c.wrap_mode == CELG_WRAP_CELL && c.advance_mode == CELG_LINE_ADVANCE_MAX_HEIGHT);
+    CELG_CHECK(c.origin_px.x == -5.5f && c.origin_px.y == 41.0f);
+    CELG_CHECK(c.pos_px.x == -5.5f && c.pos_px.y == 41.0f && c.current_line_height_px == 0.0f);
+    CELG_CHECK(c.origin.x == -1 && c.origin.y == 2 && c.pos.x == -1 && c.pos.y == 2);
+    CELG_CHECK(c.line_height == 2 && c.current_line_height == 0);
+    CHECK_RECT(c.bounds, 0, 0, 0, 0);
+    CHECK_RECT(c.bounds_px, 1.0f, 2.0f, 30.0f, 40.0f);
+    CELG_CHECK(c.cell_w == 10.0f && c.cell_h == 20.0f);
+
+    /* Failures do not write the cursor. */
+    const celg_cursor before = c;
+    const celg_rect_f32 bad[] = {
+        {0, 0, -1, 1}, {0, 0, 1, -1}, {0, 0, 0, 1}, {0, 0, 1, 0}, {NAN, 0, 0, 0}, {0, 0, 1, INFINITY}
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        CELG_CHECK_EQ(celg_cursor_init_pixels(grid, origin, bad[i], 1, CELG_WRAP_NONE, &c),
+                      CELG_ERR_INVALID_ARG);
+        CELG_CHECK_EQ(celg_cursor_set_bounds_px(&c, bad[i]), CELG_ERR_INVALID_ARG);
+    }
+    const celg_vec2_f32 not_finite = {0, NAN};
+    const celg_vec2_f32 far_away = {FLT_MAX, 0};
+    CELG_CHECK_EQ(celg_cursor_init_pixels(grid, not_finite, bounds, 1, CELG_WRAP_NONE, &c),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_init_pixels(grid, far_away, bounds, 1, CELG_WRAP_NONE, &c),
+                  CELG_ERR_OUT_OF_BOUNDS);
+    CELG_CHECK_EQ(celg_cursor_init_pixels(grid, origin, bounds, 0, CELG_WRAP_NONE, &c),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_init_pixels(grid, origin, bounds, 1, (celg_wrap_mode)2, &c),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_init_pixels(NULL, origin, bounds, 1, CELG_WRAP_NONE, &c),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_init_pixels(grid, origin, bounds, 1, CELG_WRAP_NONE, NULL),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_set_layout_mode(&c, (celg_layout_mode)2), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_set_layout_mode(NULL, CELG_LAYOUT_CELL_SNAP), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_set_bounds_px(NULL, bounds), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(memcmp(&before, &c, sizeof c), 0);
+    CHECK_OK(celg_cursor_set_bounds_px(&c, unlimited));
+
+    /* A group passes on its layout mode, and its bounds in both units. */
+    celg_group_desc desc = celg_group_desc_default();
+    celg_group_id group;
+    desc.bounds = (celg_rect_i32){2, 3, 5, 6};
+    desc.layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS;
+    CHECK_OK(celg_group_create(grid, &desc, &group));
+    CHECK_OK(celg_cursor_init_in_group(grid, group, 1, &c));
+    CELG_CHECK_EQ(c.layout_mode, CELG_LAYOUT_PIXEL_CONTINUOUS);
+    CELG_CHECK(c.pos.x == 2 && c.pos.y == 3 && c.pos_px.x == 20.0f && c.pos_px.y == 60.0f);
+    CELG_CHECK(c.origin_px.x == 20.0f && c.origin_px.y == 60.0f);
+    CELG_CHECK(c.cell_w == 10.0f && c.cell_h == 20.0f && c.bounds_px.w == 0.0f);
+    CHECK_OK(celg_cursor_init_in_group(grid, CELG_GROUP_NONE, 1, &c));
+    CELG_CHECK_EQ(c.layout_mode, CELG_LAYOUT_CELL_SNAP);
+    celg_grid_destroy(grid);
+}
+
+static void test_pixel_newline(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const celg_rect_f32 unlimited = {0, 0, 0, 0};
+    const struct {
+        celg_line_advance_mode mode;
+        float height; /* Of the row; it starts at y = 5. */
+        float y;
+    } cases[] = {
+        {CELG_LINE_ADVANCE_MAX_HEIGHT, 7.5f, 25.0f},
+        {CELG_LINE_ADVANCE_MAX_HEIGHT, 30.5f, 35.5f},
+        {CELG_LINE_ADVANCE_FIXED, 30.5f, 25.0f},
+        {CELG_LINE_ADVANCE_CELL_ROW_SNAP, 7.5f, 40.0f},
+        {CELG_LINE_ADVANCE_CELL_ROW_SNAP, 35.0f, 40.0f}, /* Already on a boundary. */
+        {CELG_LINE_ADVANCE_CELL_ROW_SNAP, 35.5f, 60.0f}
+    };
+    celg_cursor c;
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        CHECK_OK(celg_cursor_init_pixels(
+            grid, (celg_vec2_f32){12.0f, 5.0f}, unlimited, 1, CELG_WRAP_NONE, &c));
+        CHECK_OK(celg_cursor_set_line_advance_mode(&c, cases[i].mode));
+        c.pos_px.x = 99.0f;
+        c.current_line_height_px = cases[i].height;
+        CHECK_OK(celg_cursor_newline(&c));
+        CELG_CHECK(c.pos_px.x == 12.0f && c.pos_px.y == cases[i].y);
+        CELG_CHECK_EQ(c.current_line_height_px, 0.0f);
+        CELG_CHECK(c.pos.x == 1 && c.pos.y == (int32_t)(cases[i].y / 20.0f));
+    }
+
+    celg_cursor before = c;
+    c.pos_px.y = before.pos_px.y = FLT_MAX;
+    CELG_CHECK_EQ(celg_cursor_newline(&c), CELG_ERR_OUT_OF_BOUNDS);
+    c.pos_px.y = before.pos_px.y = 20.0f * 2147483648.0f;
+    CELG_CHECK_EQ(celg_cursor_newline(&c), CELG_ERR_OUT_OF_BOUNDS);
+    c.cell_h = before.cell_h = 0.0f;
+    CELG_CHECK_EQ(celg_cursor_newline(&c), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(memcmp(&before, &c, sizeof c), 0);
+
+    /* In CELL_SNAP, CELL_ROW_SNAP is the same as MAX_HEIGHT. */
+    CHECK_OK(celg_cursor_init(&c, 1, 2, 1));
+    CHECK_OK(celg_cursor_set_line_advance_mode(&c, CELG_LINE_ADVANCE_CELL_ROW_SNAP));
+    c.current_line_height = 3;
+    CHECK_OK(celg_cursor_newline(&c));
+    CELG_CHECK(c.pos.x == 1 && c.pos.y == 5 && c.current_line_height == 0);
+    celg_grid_destroy(grid);
+}
+
+/* Most of these heights have row boundaries that no float can represent. */
+static void test_pixel_row_snap(void)
+{
+    const float heights[] = {16.0f, 18.75f, 13.3f, 1.1f, 17.6f, 19.2f};
+    const celg_rect_f32 unlimited = {0, 0, 0, 0};
+    const celg_chunk_desc desc = text_desc("a");
+
+    for (size_t i = 0; i < sizeof heights / sizeof heights[0]; ++i) {
+        const float cell_h = heights[i];
+        celg_grid *grid = make_pixel_grid(NULL, 10.0f, cell_h);
+        celg_cursor c;
+
+        /* No row is skipped or repeated, also from and through negative rows. */
+        for (int32_t first = -500; first <= 0; first += 500) {
+            const celg_vec2_f32 origin = {0.0f, (float)first * cell_h};
+            CHECK_OK(celg_cursor_init_pixels(grid, origin, unlimited, 1, CELG_WRAP_NONE, &c));
+            CHECK_OK(celg_cursor_set_line_advance_mode(&c, CELG_LINE_ADVANCE_CELL_ROW_SNAP));
+            for (int32_t row = first + 1; row <= first + 1000; ++row) {
+                const double boundary = (double)row * (double)cell_h;
+                CHECK_OK(celg_cursor_newline(&c));
+                CELG_CHECK_EQ(c.pos.y, row);
+                CELG_CHECK_EQ(floor((double)c.pos_px.y / (double)cell_h), (double)row);
+                CELG_CHECK((double)c.pos_px.y >= boundary);
+                CELG_CHECK((double)nextafterf(c.pos_px.y, -INFINITY) < boundary);
+            }
+        }
+
+        /* Items of mixed heights, in cells, and the rows they take. */
+        const struct {
+            float height;
+            int32_t rows;
+        } items[] = {{0.5f, 1}, {1.5f, 2}, {1.0f, 1}, {2.25f, 3}};
+        CHECK_OK(celg_cursor_init_pixels(
+            grid, (celg_vec2_f32){0, 0}, unlimited, 1, CELG_WRAP_NONE, &c));
+        CHECK_OK(celg_cursor_set_line_advance_mode(&c, CELG_LINE_ADVANCE_CELL_ROW_SNAP));
+        int32_t row = 0;
+        for (size_t j = 0; j < 400; ++j) {
+            const float height = items[j % 4].height;
+            fixed_measure m = {.result = {5.0f, height * cell_h, 0.0f, 1}};
+            celg_chunk_info info;
+            celg_chunk_id id;
+            CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+            CHECK_OK(celg_chunk_get_info(grid, id, &info));
+            CELG_CHECK_EQ(info.cell_rect.y, row);
+            if (height != 1.0f) { /* A full cell may overhang by the rounding of y. */
+                CELG_CHECK_EQ(info.cell_rect.h, items[j % 4].rows);
+            }
+            CHECK_OK(celg_cursor_newline(&c));
+            row += items[j % 4].rows;
+            CELG_CHECK_EQ(c.pos.y, row);
+        }
+
+        /* A start between two boundaries still snaps down. */
+        c.pos_px.y = 2.5f * cell_h;
+        CHECK_OK(celg_cursor_newline(&c));
+        CELG_CHECK_EQ(c.pos.y, 4);
+
+        /* The largest rows fail without a change. */
+        c.pos_px.y = 2147483648.0f * cell_h;
+        const celg_cursor before = c;
+        CELG_CHECK_EQ(celg_cursor_newline(&c), CELG_ERR_OUT_OF_BOUNDS);
+        CELG_CHECK_EQ(memcmp(&before, &c, sizeof c), 0);
+        celg_grid_destroy(grid);
+    }
+}
+
+/* Proportional text: 'i' is 3 px wide, 'W' 12.5 px and others 7 px. Glyphs are
+   12 px tall ('W': 24), and each is followed by 0.5 px of spacing that the
+   width of the run does not include at its end. */
+static celg_status measure_proportional(
+    const void *user_data, size_t user_data_size, size_t elem_offset, size_t elem_count,
+    float available_width_px, celg_measure_result *out_result, void *ctx)
+{
+    const char *text = user_data;
+    int *calls = ctx;
+    (void)user_data_size;
+    ++*calls;
+    for (size_t i = 0; i < elem_count; ++i) {
+        const char glyph = text[elem_offset + i];
+        const float w = glyph == 'i' ? 3.0f : glyph == 'W' ? 12.5f : 7.0f;
+        const float h = glyph == 'W' ? 24.0f : 12.0f;
+        if (out_result->advance_x_px + w > available_width_px) {
+            break;
+        }
+        out_result->width_px = out_result->advance_x_px + w;
+        out_result->advance_x_px += w + 0.5f;
+        out_result->height_px = h > out_result->height_px ? h : out_result->height_px;
+        ++out_result->elem_count;
+    }
+    return CELG_OK;
+}
+
+static void check_pixel_spans(
+    const celg_grid *grid, celg_chunk_id id, const celg_span *expected, size_t count)
+{
+    celg_span spans[8];
+    size_t total;
+    CHECK_OK(celg_chunk_get_spans(grid, id, spans, 8, &total));
+    CELG_CHECK_EQ(total, count);
+    for (size_t i = 0; i < count; ++i) {
+        const celg_rect_i32 q = expected[i].cell_rect;
+        const celg_rect_f32 p = expected[i].pixel_rect;
+        CHECK_RECT(spans[i].cell_rect, q.x, q.y, q.w, q.h);
+        CHECK_RECT(spans[i].pixel_rect, p.x, p.y, p.w, p.h);
+        CELG_CHECK_EQ(spans[i].elem_offset, expected[i].elem_offset);
+        CELG_CHECK_EQ(spans[i].elem_length, expected[i].elem_length);
+    }
+}
+
+static void test_pixel_measured(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const celg_vec2_f32 origin = {5.0f, 4.0f};
+    const celg_rect_f32 bounds = {5.0f, 4.0f, 30.0f, 90.0f};
+    const celg_rect_f32 unlimited = {0, 0, 0, 0};
+    celg_chunk_info info;
+    celg_chunk_id id;
+    celg_cursor c;
+    int calls = 0;
+
+    /* Without wrapping, consecutive chunks touch at the advance. */
+    CHECK_OK(celg_cursor_init_pixels(grid, origin, bounds, 1, CELG_WRAP_NONE, &c));
+    celg_chunk_desc desc = text_desc("iab");
+    desc.z_order = 4;
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_proportional, &calls, &id));
+    const celg_span word = {{0, 0, 3, 1}, {5, 4, 18, 12}, 0, 3};
+    check_pixel_spans(grid, id, &word, 1);
+    CELG_CHECK(c.pos_px.x == 23.5f && c.pos_px.y == 4.0f && c.current_line_height_px == 12.0f);
+    CELG_CHECK(c.pos.x == 2 && c.pos.y == 0 && calls == 1);
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CELG_CHECK(info.layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS && info.z_order == 4);
+
+    /* Mid-row start, a tall row in the middle, and all three row advances:
+       34 | 64 wide rows from x = 5, edge at 35. */
+    const struct {
+        celg_line_advance_mode mode;
+        float y1, y2;
+        int32_t row1, rows1, row2, rows2;
+    } modes[] = {
+        {CELG_LINE_ADVANCE_MAX_HEIGHT, 24.0f, 48.0f, 1, 2, 2, 1},
+        {CELG_LINE_ADVANCE_FIXED, 24.0f, 44.0f, 1, 2, 2, 1},
+        {CELG_LINE_ADVANCE_CELL_ROW_SNAP, 40.0f, 80.0f, 2, 2, 4, 1}
+    };
+    desc = text_desc("aaWWii");
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        CHECK_OK(celg_cursor_init_pixels(grid, origin, bounds, 1, CELG_WRAP_CELL, &c));
+        CHECK_OK(celg_cursor_set_line_advance_mode(&c, modes[i].mode));
+        c.pos_px.x = 20.0f;
+        CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_proportional, &calls, &id));
+        const celg_span rows[] = {
+            {{2, 0, 2, 1}, {20, 4, 14.5f, 12}, 0, 2},
+            {{0, modes[i].row1, 4, modes[i].rows1}, {5, modes[i].y1, 29, 24}, 2, 3},
+            {{0, modes[i].row2, 1, modes[i].rows2}, {5, modes[i].y2, 3, 12}, 5, 1}
+        };
+        check_pixel_spans(grid, id, rows, 3);
+        CELG_CHECK(c.pos_px.x == 8.5f && c.pos_px.y == modes[i].y2);
+        CELG_CHECK_EQ(c.current_line_height_px, 12.0f);
+    }
+
+    /* Nothing fits mid-row: one newline, then measured again. An advance of 0
+       means the width, and one past the edge alone does not wrap. */
+    CHECK_OK(celg_cursor_init_pixels(grid, origin, bounds, 1, CELG_WRAP_CELL, &c));
+    c.pos_px.x = 30.0f;
+    calls = 0;
+    desc = text_desc("W");
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_proportional, &calls, &id));
+    CELG_CHECK(calls == 2 && c.pos_px.x == 18.0f && c.pos_px.y == 24.0f);
+    fixed_measure m = {.result = {17.0f, 1.0f, 0.0f, 1}};
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    CELG_CHECK(m.calls == 1 && m.available[0] == 17.0f && c.pos_px.x == 35.0f);
+    c.pos_px.x = 20.0f;
+    m = (fixed_measure){.result = {15.0f, 1.0f, 16.0f, 1}};
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    CELG_CHECK(m.calls == 1 && c.pos_px.x == 36.0f && c.pos_px.y == 24.0f);
+    /* A callback that ignores the limit: retried on a new row, then kept. */
+    c.pos_px.x = 20.0f;
+    m = (fixed_measure){.result = {31.0f, 1.0f, 0.0f, 1}};
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    CELG_CHECK(m.calls == 2 && m.available[0] == 15.0f && m.available[1] == 30.0f);
+    CELG_CHECK(c.pos_px.x == 36.0f && c.pos_px.y == 48.0f);
+
+    /* Unlimited pixel bounds fall back to `bounds`, the group and the grid. */
+    const celg_group_id group = add_group(grid, (celg_rect_i32){0, 0, 7, 5}, 0, false);
+    desc.group = group;
+    CHECK_OK(celg_cursor_init_pixels(grid, origin, unlimited, 1, CELG_WRAP_CELL, &c));
+    m = (fixed_measure){.result = {0.0f, 0.0f, 0.0f, 1}}; /* Empty runs are fine. */
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    desc.group = CELG_GROUP_NONE;
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    CHECK_OK(celg_cursor_set_bounds(&c, (celg_rect_i32){1, 0, 2, 1}));
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    CELG_CHECK(m.available[0] == 65.0f && m.available[1] == 195.0f && m.available[2] == 25.0f);
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CHECK_RECT(info.cell_rect, 0, 0, 1, 1);
+
+    /* An offer that was rounded up may be taken in full. */
+    CHECK_OK(celg_grid_resize(grid, 20, 10, 1.1f, 1.1f));
+    CHECK_OK(celg_cursor_init_pixels(
+        grid, (celg_vec2_f32){0, 0}, (celg_rect_f32){0, 0, 16777216.0f, 9}, 1, CELG_WRAP_CELL, &c));
+    c.pos_px.x = 0.3f;
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_all_available, NULL, &id));
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CELG_CHECK(info.pixel_rect.x == 0.3f && info.pixel_rect.y == 0.0f);
+
+    /* The cell size comes from the grid, even for a plain cursor. */
+    CHECK_OK(celg_cursor_init(&c, 0, 0, 1));
+    CHECK_OK(celg_cursor_set_layout_mode(&c, CELG_LAYOUT_PIXEL_CONTINUOUS));
+    CELG_CHECK_EQ(celg_cursor_newline(&c), CELG_ERR_INVALID_ARG);
+    m = (fixed_measure){.result = {2.0f, 1.0f, 0.0f, 1}};
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    CELG_CHECK(c.cell_w == 1.1f && c.cell_h == 1.1f && c.pos.x == 1);
+    CHECK_OK(celg_cursor_newline(&c));
+    celg_grid_destroy(grid);
+}
+
+static void test_pixel_measured_failures(void)
+{
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const celg_rect_f32 bounds = {0, 0, 50, 50};
+    celg_chunk_desc desc = text_desc("abc");
+    celg_cursor c;
+    celg_chunk_id id;
+
+    const struct {
+        celg_measure_result result;
+        celg_status status;
+    } cases[] = {
+        {{1, 1, NAN, 1}, CELG_ERR_INVALID_ARG},
+        {{1, 1, INFINITY, 1}, CELG_ERR_INVALID_ARG},
+        {{1, 1, -1, 1}, CELG_ERR_INVALID_ARG},
+        {{NAN, 1, 1, 1}, CELG_ERR_INVALID_ARG},
+        {{1, -1, 1, 1}, CELG_ERR_INVALID_ARG},
+        {{1, 1, 1, 4}, CELG_ERR_INVALID_ARG},
+        {{1, 1, 1, 0}, CELG_ERR_OUT_OF_BOUNDS}, /* Nothing fits into a whole row. */
+        {{1, 1, FLT_MAX, 3}, CELG_ERR_OUT_OF_BOUNDS},
+        {{1, FLT_MAX, 1, 3}, CELG_ERR_OUT_OF_BOUNDS}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (int wrap = 0; wrap < 2; ++wrap) {
+            CHECK_OK(celg_cursor_init_pixels(
+                grid, (celg_vec2_f32){0, 0}, bounds, 1, (celg_wrap_mode)wrap, &c));
+            c.pos_px.x = 10.0f;
+            c.current_line_height_px = 3.0f;
+            const celg_cursor before = c;
+            fixed_measure m = {.result = cases[i].result};
+            id = (celg_chunk_id){1u, 1u};
+            CELG_CHECK_EQ(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id),
+                          cases[i].status);
+            CELG_CHECK_EQ(m.calls, cases[i].result.elem_count == 0 ? 2 : 1);
+            CELG_CHECK(celg_chunk_id_is_none(id) && celg_grid_chunk_count(grid) == 0);
+            CELG_CHECK_EQ(memcmp(&before, &c, sizeof c), 0);
+        }
+    }
+
+    /* No row has any room; damaged settings; CELL_SNAP ignores the advance. */
+    int calls = 0;
+    CHECK_OK(celg_cursor_init_pixels(
+        grid, (celg_vec2_f32){50, 0}, bounds, 1, CELG_WRAP_CELL, &c));
+    CELG_CHECK_EQ(celg_cursor_put_measured(grid, &c, &desc, measure_proportional, &calls, &id),
+                  CELG_ERR_OUT_OF_BOUNDS);
+    celg_cursor broken = c;
+    broken.bounds_px.w = NAN;
+    CELG_CHECK_EQ(celg_cursor_put_measured(
+                      grid, &broken, &desc, measure_proportional, &calls, &id),
+                  CELG_ERR_INVALID_ARG);
+    broken = c;
+    broken.pos_px.y = INFINITY;
+    CELG_CHECK_EQ(celg_cursor_put_measured(
+                      grid, &broken, &desc, measure_proportional, &calls, &id),
+                  CELG_ERR_INVALID_ARG);
+    broken = c;
+    broken.layout_mode = (celg_layout_mode)2;
+    CELG_CHECK_EQ(celg_cursor_put_measured(
+                      grid, &broken, &desc, measure_proportional, &calls, &id),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK(calls == 0 && celg_grid_chunk_count(grid) == 0);
+    fixed_measure m = {.result = {1, 1, NAN, 3}};
+    CHECK_OK(celg_cursor_init(&c, 0, 0, 1));
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_fixed, &m, &id));
+    celg_grid_destroy(grid);
+}
+
+static void test_pixel_measured_allocations(void)
+{
+    const celg_rect_f32 bounds = {0, 0, 10, 50};
+    const celg_vec2_f32 origin = {0, 0};
+    celg_cursor c;
+    celg_chunk_id id;
+    int calls = 0;
+
+    /* A single span needs no memory besides the slots. */
+    tracker t = {0};
+    celg_grid *grid = make_pixel_grid(&t, 10.0f, 20.0f);
+    celg_chunk_desc desc = text_desc("a");
+    desc.user_data_size = 0;
+    (void)add_pixels(grid, CELG_GROUP_NONE, (celg_rect_f32){0, 0, 1, 1});
+    const size_t calls_before = t.calls;
+    for (int wrap = 0; wrap < 2; ++wrap) {
+        CHECK_OK(celg_cursor_init_pixels(grid, origin, bounds, 1, (celg_wrap_mode)wrap, &c));
+        CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_proportional, &calls, &id));
+    }
+    CELG_CHECK_EQ(t.calls, calls_before);
+    celg_grid_destroy(grid);
+    CELG_CHECK_EQ(t.live, 0);
+
+    /* Three rows: temporary spans, user data, spans, slots. */
+    desc = text_desc("abc");
+    for (size_t fail = 1; fail <= 5; ++fail) {
+        t = (tracker){0};
+        grid = make_pixel_grid(&t, 10.0f, 20.0f);
+        CHECK_OK(celg_cursor_init_pixels(grid, origin, bounds, 1, CELG_WRAP_CELL, &c));
+        const celg_cursor before = c;
+        const size_t bytes = t.bytes;
+        t.fail_at = t.calls + fail;
+        const celg_status status =
+            celg_cursor_put_measured(grid, &c, &desc, measure_proportional, &calls, &id);
+        if (fail == 5) {
+            CHECK_OK(status);
+            CELG_CHECK_EQ(t.live, 4); /* Grid, slots, user data, spans. */
+        } else {
+            CELG_CHECK_EQ(status, CELG_ERR_OUT_OF_MEMORY);
+            CELG_CHECK(t.live == 1 && t.bytes == bytes && grid->chunk_capacity == 0u);
+            CELG_CHECK(celg_chunk_id_is_none(id) && memcmp(&before, &c, sizeof c) == 0);
+        }
+        celg_grid_destroy(grid);
+        CELG_CHECK_EQ(t.live, 0);
+    }
+}
+
+/* --- Phase 3: priorities ------------------------------------------------------------ */
+
+static void test_group_modes(void)
+{
+    celg_grid *grid = make_grid(20, 10);
+    celg_group_desc desc = celg_group_desc_default();
+    celg_group_info info;
+    celg_group_id id;
+
+    CELG_CHECK_EQ(desc.overlap_policy, CELG_GROUP_OVERLAP_INHERIT);
+    desc.overlap_policy = (celg_group_overlap_policy)3;
+    CELG_CHECK_EQ(celg_group_create(grid, &desc, &id), CELG_ERR_INVALID_ARG);
+    desc.overlap_policy = CELG_GROUP_OVERLAP_EARLIER_WINS;
+    CHECK_OK(celg_group_create(grid, &desc, &id));
+    CHECK_OK(celg_group_get_info(grid, id, &info));
+    CELG_CHECK_EQ(info.overlap_policy, CELG_GROUP_OVERLAP_EARLIER_WINS);
+    CHECK_OK(celg_group_set_overlap_policy(grid, id, CELG_GROUP_OVERLAP_LATER_WINS));
+    CHECK_OK(celg_group_set_layout_mode(grid, id, CELG_LAYOUT_PIXEL_CONTINUOUS));
+    CELG_CHECK_EQ(celg_group_set_overlap_policy(grid, id, (celg_group_overlap_policy)3),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_group_set_layout_mode(grid, id, (celg_layout_mode)2), CELG_ERR_INVALID_ARG);
+    CHECK_OK(celg_group_get_info(grid, id, &info));
+    CELG_CHECK_EQ(info.overlap_policy, CELG_GROUP_OVERLAP_LATER_WINS);
+    CELG_CHECK_EQ(info.layout_mode, CELG_LAYOUT_PIXEL_CONTINUOUS);
+    CELG_CHECK_EQ(celg_group_set_overlap_policy(NULL, id, CELG_GROUP_OVERLAP_INHERIT),
+                  CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_group_set_layout_mode(NULL, id, CELG_LAYOUT_CELL_SNAP),
+                  CELG_ERR_INVALID_ARG);
+    CHECK_OK(celg_group_destroy(grid, id));
+    CELG_CHECK_EQ(celg_group_set_overlap_policy(grid, id, CELG_GROUP_OVERLAP_INHERIT),
+                  CELG_ERR_INVALID_HANDLE);
+    CELG_CHECK_EQ(celg_group_set_layout_mode(grid, id, CELG_LAYOUT_CELL_SNAP),
+                  CELG_ERR_INVALID_HANDLE);
+    celg_grid_destroy(grid);
+}
+
+static void test_inner_priority(void)
+{
+    celg_grid *grid = make_grid(20, 10);
+    const celg_group_id back = add_group(grid, (celg_rect_i32){0, 0, 4, 1}, 0, true);
+    const celg_group_id front = add_group(grid, (celg_rect_i32){2, 0, 4, 1}, 0, true);
+    const celg_chunk_id first = add_chunk(grid, back, 0, 0, 1, 1);
+    const celg_chunk_id second = add_chunk(grid, back, 0, 0, 1, 1);
+    const celg_rect_i32 rects[] = {{1, 0, 1, 1}, {1, 0, 1, 1}};
+    const celg_chunk_id twice = add_spans(grid, back, rects, 2);
+    const celg_chunk_id covered = add_chunk(grid, back, 2, 0, 1, 1);
+
+    /* Both grid policies against all group policies. The group policy orders
+       chunks and spans of the group, but never the groups themselves. */
+    for (int grid_policy = 0; grid_policy < 2; ++grid_policy) {
+        CHECK_OK(celg_grid_set_overlap_policy(grid, (celg_overlap_policy)grid_policy));
+        for (int group_policy = 0; group_policy < 3; ++group_policy) {
+            CHECK_OK(celg_group_set_overlap_policy(
+                grid, back, (celg_group_overlap_policy)group_policy));
+            const bool earlier = group_policy == 0 ? grid_policy == 1 : group_policy == 2;
+            celg_hit_result hits[4];
+            size_t total;
+            check_chunk_hit(grid, 0, 0, earlier ? first : second);
+            check_span_hit(grid, 1, 0, twice, earlier ? 0 : 1);
+            CHECK_OK(celg_hit_test_cell_all(grid, 0, 0, hits, 4, &total));
+            CELG_CHECK_EQ(total, 3);
+            CELG_CHECK(celg_chunk_id_eq(hits[1].chunk, earlier ? second : first));
+            CELG_CHECK_EQ(hits[2].kind, CELG_HIT_GROUP_BACKGROUND);
+            CHECK_OK(celg_hit_test_cell_all(grid, 1, 0, hits, 4, &total));
+            CELG_CHECK(total == 3 && hits[0].span_index == (earlier ? 0u : 1u));
+            if (grid_policy == 1) {
+                check_chunk_hit(grid, 2, 0, covered);
+            } else {
+                check_background_hit(grid, 2, 0, front);
+            }
+        }
+    }
+
+    /* z_order beats the sequence under any policy, but not the layer, and does
+       nothing between containers. */
+    CHECK_OK(celg_grid_set_overlap_policy(grid, CELG_OVERLAP_LATER_WINS));
+    CHECK_OK(celg_group_set_overlap_policy(grid, back, CELG_GROUP_OVERLAP_INHERIT));
+    CHECK_OK(celg_chunk_set_z_order(grid, first, 1));
+    check_chunk_hit(grid, 0, 0, first);
+    CHECK_OK(celg_chunk_set_z_order(grid, second, INT32_MAX));
+    check_chunk_hit(grid, 0, 0, second);
+    CHECK_OK(celg_chunk_set_z_order(grid, second, INT32_MIN));
+    check_chunk_hit(grid, 0, 0, first);
+    CHECK_OK(celg_chunk_set_z_order(grid, covered, INT32_MAX));
+    check_background_hit(grid, 2, 0, front);
+    CHECK_OK(celg_chunk_set_z_order(grid, first, INT32_MIN)); /* Still above the background. */
+    check_chunk_hit(grid, 0, 0, second);
+    const celg_chunk_id loose = add_chunk(grid, CELG_GROUP_NONE, 9, 9, 1, 1);
+    const celg_chunk_id later = add_chunk(grid, CELG_GROUP_NONE, 9, 9, 1, 1);
+    CHECK_OK(celg_chunk_set_z_order(grid, loose, 5));
+    check_chunk_hit(grid, 9, 9, later);
+
+    /* Occlusion follows suit: only the winner can be reached. */
+    celg_nav_result r;
+    CHECK_OK(celg_chunk_set_z_order(grid, first, 7));
+    CHECK_OK(celg_nav_move_from_cell(grid, (celg_cell_pos){0, 5}, CELG_DIR_N, NULL, &r));
+    check_moved(&r, first, false);
+    CHECK_OK(celg_chunk_set_z_order(grid, second, 8));
+    CHECK_OK(celg_nav_move_from_cell(grid, (celg_cell_pos){0, 5}, CELG_DIR_N, NULL, &r));
+    check_moved(&r, second, false);
+    celg_grid_destroy(grid);
+}
+
+static void test_modal_group(void)
+{
+    celg_grid *grid = make_grid(20, 10);
+    const celg_group_id back = add_group(grid, (celg_rect_i32){0, 0, 20, 10}, 2, true);
+    const celg_group_id dialog = add_group(grid, (celg_rect_i32){5, 2, 5, 3}, 2, true);
+    const celg_group_id sibling = add_group(grid, (celg_rect_i32){8, 2, 5, 3}, 2, true);
+    const celg_group_id toast = add_group(grid, (celg_rect_i32){0, 9, 3, 1}, 3, false);
+    const celg_chunk_id under = add_chunk(grid, back, 1, 2, 1, 1);
+    const celg_chunk_id button = add_chunk(grid, dialog, 8, 2, 1, 1);
+    const celg_chunk_id label = add_pixels(grid, dialog, (celg_rect_f32){82, 50, 5, 5});
+    const celg_chunk_id loose = add_chunk(grid, CELG_GROUP_NONE, 12, 7, 1, 1);
+    const celg_chunk_id note = add_chunk(grid, toast, 1, 9, 1, 1);
+    celg_hit_result hits[4];
+    celg_nav_result r;
+    celg_group_id modal = back;
+    size_t total;
+
+    CHECK_OK(celg_grid_get_modal_group(grid, &modal));
+    CELG_CHECK(celg_group_id_eq(modal, CELG_GROUP_NONE));
+    CELG_CHECK_EQ(celg_grid_get_modal_group(grid, NULL), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_grid_get_modal_group(NULL, &modal), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_grid_set_modal_group(NULL, dialog), CELG_ERR_INVALID_ARG);
+    check_background_hit(grid, 8, 2, sibling); /* Covers the button. */
+
+    CHECK_OK(celg_grid_set_modal_group(grid, dialog));
+    CELG_CHECK_EQ(celg_grid_set_modal_group(grid, (celg_group_id){9u, 9u}),
+                  CELG_ERR_INVALID_HANDLE);
+    CHECK_OK(celg_grid_get_modal_group(grid, &modal));
+    CELG_CHECK(celg_group_id_eq(modal, dialog));
+
+    /* Only the dialog and the higher layer are left, in every query. */
+    check_chunk_hit(grid, 8, 2, button);
+    check_background_hit(grid, 5, 2, dialog);
+    check_chunk_hit(grid, 1, 9, note);
+    CELG_CHECK_EQ(hit_at(grid, 1, 2).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK_EQ(hit_at(grid, 12, 7).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK_EQ(hit_at(grid, 12, 2).kind, CELG_HIT_EMPTY_CELL);
+    CHECK_OK(celg_hit_test_cell_all(grid, 8, 2, hits, 4, &total));
+    CELG_CHECK(total == 2 && celg_group_id_eq(hits[1].group, dialog));
+    CELG_CHECK_EQ(pixel_hit(grid, 16.0f, 32.0f).kind, CELG_HIT_EMPTY_CELL);
+    CELG_CHECK(celg_chunk_id_eq(pixel_chunk(grid, 84.0f, 52.0f), label));
+    CHECK_OK(celg_hit_test_pixel_all(grid, 16.0f, 32.0f, hits, 4, &total));
+    CELG_CHECK_EQ(total, 0);
+
+    CHECK_OK(celg_nav_step_cell(grid, (celg_cell_pos){2, 2}, CELG_DIR_W, NULL, &r));
+    CELG_CHECK(r.found && r.hit == CELG_HIT_EMPTY_CELL);
+    CHECK_OK(celg_nav_move_chunk(grid, note, CELG_DIR_E, NULL, &r));
+    CELG_CHECK(celg_group_id_eq(r.group, dialog)); /* Not the loose chunk. */
+    CHECK_OK(celg_nav_move_from_cell(grid, (celg_cell_pos){19, 2}, CELG_DIR_W, NULL, &r));
+    check_moved(&r, button, false); /* Not occluded by the sibling any more. */
+    CHECK_OK(celg_nav_move_chunk(grid, button, CELG_DIR_W, NULL, &r));
+    CELG_CHECK(!celg_chunk_id_eq(r.chunk, under));
+    celg_nav_options options = celg_nav_options_default();
+    options.respect_occlusion = false;
+    CHECK_OK(celg_nav_move_from_cell(grid, (celg_cell_pos){19, 7}, CELG_DIR_W, &options, &r));
+    CELG_CHECK(r.found && !celg_chunk_id_eq(r.chunk, loose));
+    options.scope = CELG_NAV_SCOPE_GROUP;
+    options.group = back;
+    CHECK_OK(celg_nav_move_from_cell(grid, (celg_cell_pos){19, 2}, CELG_DIR_W, &options, &r));
+    check_not_found(&r);
+
+    /* Ungrouped chunks are on layer 0. */
+    CHECK_OK(celg_group_set_layer(grid, dialog, -1));
+    CHECK_OK(celg_group_set_visible(grid, back, false));
+    check_chunk_hit(grid, 12, 7, loose);
+    CHECK_OK(celg_group_set_layer(grid, dialog, 0));
+    CELG_CHECK_EQ(hit_at(grid, 12, 7).kind, CELG_HIT_EMPTY_CELL);
+
+    /* A hidden modal group blocks nothing, but stays modal. */
+    CHECK_OK(celg_group_set_visible(grid, dialog, false));
+    check_chunk_hit(grid, 12, 7, loose);
+    check_background_hit(grid, 8, 2, sibling);
+    CHECK_OK(celg_group_set_visible(grid, dialog, true));
+    CELG_CHECK_EQ(hit_at(grid, 12, 7).kind, CELG_HIT_EMPTY_CELL);
+
+    CHECK_OK(celg_grid_set_modal_group(grid, CELG_GROUP_NONE));
+    check_chunk_hit(grid, 12, 7, loose);
+
+    /* Destroying another group changes nothing; destroying this one ends it,
+       also for a new group in the same slot. */
+    CHECK_OK(celg_grid_set_modal_group(grid, dialog));
+    CHECK_OK(celg_group_destroy(grid, sibling));
+    CHECK_OK(celg_grid_get_modal_group(grid, &modal));
+    CELG_CHECK(celg_group_id_eq(modal, dialog));
+    CHECK_OK(celg_group_destroy(grid, dialog));
+    CHECK_OK(celg_grid_get_modal_group(grid, &modal));
+    CELG_CHECK(celg_group_id_eq(modal, CELG_GROUP_NONE));
+    CELG_CHECK_EQ(celg_grid_set_modal_group(grid, dialog), CELG_ERR_INVALID_HANDLE);
+    check_chunk_hit(grid, 12, 7, loose);
+    CHECK_OK(celg_grid_set_modal_group(grid, toast));
+    celg_grid_clear(grid);
+    CHECK_OK(celg_grid_get_modal_group(grid, &modal));
+    CELG_CHECK(celg_group_id_eq(modal, CELG_GROUP_NONE));
+    celg_grid_destroy(grid);
+}
+
+/* One hit as the specification ranks it, computed from public data only. */
+typedef struct ref_pixel_hit {
+    celg_group_id group;
+    celg_chunk_id chunk;
+    size_t span_index;
+    int64_t rank[7]; /* Descending, most significant first. */
+} ref_pixel_hit;
+
+static int compare_ref_hits(const void *a, const void *b)
+{
+    const ref_pixel_hit *x = a;
+    const ref_pixel_hit *y = b;
+    for (size_t i = 0; i < 7; ++i) {
+        if (x->rank[i] != y->rank[i]) {
+            return x->rank[i] > y->rank[i] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+static bool ref_policy_earlier(const celg_grid *grid, const celg_group_info *group)
+{
+    celg_overlap_policy policy;
+    CHECK_OK(celg_grid_get_overlap_policy(grid, &policy));
+    return group == NULL || group->overlap_policy == CELG_GROUP_OVERLAP_INHERIT
+        ? policy == CELG_OVERLAP_EARLIER_WINS
+        : group->overlap_policy == CELG_GROUP_OVERLAP_EARLIER_WINS;
+}
+
+/* All hits on a pixel, or on the cell that contains it. */
+static size_t ref_hits(
+    const celg_grid *grid, float px, float py, bool exact, ref_pixel_hit *out, size_t capacity)
+{
+    celg_group_id groups[8];
+    celg_chunk_id chunks[32];
+    celg_group_id modal;
+    celg_group_info m = {.visible = false};
+    celg_cell_pos cell;
+    size_t group_count;
+    size_t chunk_count;
+    size_t count = 0;
+
+    CHECK_OK(celg_pixel_to_cell(grid, px, py, &cell));
+    CHECK_OK(celg_grid_get_modal_group(grid, &modal));
+    if (!celg_group_id_is_none(modal)) {
+        CHECK_OK(celg_group_get_info(grid, modal, &m));
+    }
+    const int64_t outer = ref_policy_earlier(grid, NULL) ? -1 : 1;
+    CHECK_OK(celg_grid_get_groups(grid, groups, 8, &group_count));
+    for (size_t i = 0; i < group_count; ++i) {
+        celg_group_info g;
+        CHECK_OK(celg_group_get_info(grid, groups[i], &g));
+        if (g.visible && g.opaque && ref_contains(g.effective_bounds, cell.x, cell.y) &&
+            (!m.visible || celg_group_id_eq(g.id, modal) || g.layer > m.layer)) {
+            CELG_CHECK(count < capacity);
+            out[count++] = (ref_pixel_hit){
+                .group = g.id, .rank = {g.layer, outer * (int64_t)g.order_seq}};
+        }
+    }
+    CHECK_OK(celg_grid_get_chunks(grid, chunks, 32, &chunk_count));
+    for (size_t i = 0; i < chunk_count; ++i) {
+        celg_chunk_info c;
+        celg_group_info g = {.visible = true};
+        celg_span spans[4];
+        CHECK_OK(celg_chunk_get_info(grid, chunks[i], &c));
+        CHECK_OK(celg_chunk_get_spans(grid, chunks[i], spans, 4, NULL));
+        const bool in_group = !celg_group_id_is_none(c.group);
+        if (in_group) {
+            CHECK_OK(celg_group_get_info(grid, c.group, &g));
+        }
+        if (!g.visible || !c.visible || !c.interactive ||
+            (m.visible && !celg_group_id_eq(c.group, modal) && g.layer <= m.layer)) {
+            continue;
+        }
+        const int64_t inner = ref_policy_earlier(grid, in_group ? &g : NULL) ? -1 : 1;
+        for (size_t j = 0; j < c.span_count; ++j) {
+            const celg_rect_f32 p = spans[j].pixel_rect;
+            const bool hit = exact && c.layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS
+                ? px >= p.x && px < p.x + p.w && py >= p.y && py < p.y + p.h
+                : ref_contains(spans[j].cell_rect, cell.x, cell.y);
+            if (hit) {
+                CELG_CHECK(count < capacity);
+                out[count++] = (ref_pixel_hit){
+                    .group = c.group,
+                    .chunk = c.id,
+                    .span_index = j,
+                    .rank = {
+                        g.layer, outer * (int64_t)(in_group ? g.order_seq : c.order_seq), 1,
+                        in_group ? c.z_order : 0, inner * (int64_t)c.order_seq,
+                        inner * (int64_t)j, c.id.index}
+                };
+            }
+        }
+    }
+    qsort(out, count, sizeof *out, compare_ref_hits);
+    return count;
+}
+
+static void check_ref_hits(
+    const celg_hit_result *hits, size_t total, const ref_pixel_hit *expected, size_t count)
+{
+    CELG_CHECK_EQ(total, count);
+    for (size_t i = 0; i < count; ++i) {
+        CELG_CHECK(celg_group_id_eq(hits[i].group, expected[i].group));
+        CELG_CHECK(celg_chunk_id_eq(hits[i].chunk, expected[i].chunk));
+        CELG_CHECK_EQ(hits[i].span_index, expected[i].span_index);
+    }
+}
+
+/* Mixed layout modes, policies, z-orders and modal groups against a plain sort.
+   Coordinates are multiples of 0.5 px, so the reference needs no rounding. */
+static void test_random_pixel_hits(void)
+{
+    for (int round = 0; round < 150; ++round) {
+        celg_grid *grid = make_pixel_grid(NULL, 2.5f, 4.0f);
+        celg_group_id groups[4] = {{0u, 0u}};
+        CHECK_OK(celg_grid_set_overlap_policy(grid, (celg_overlap_policy)random_int(0, 1)));
+        for (size_t i = 1; i < 4; ++i) {
+            groups[i] = add_group(
+                grid, (celg_rect_i32){random_int(0, 5), random_int(0, 5), 8, 5},
+                random_int(-1, 1), random_int(0, 1) == 0);
+            CHECK_OK(celg_group_set_overlap_policy(
+                grid, groups[i], (celg_group_overlap_policy)random_int(0, 2)));
+            CHECK_OK(celg_group_set_visible(grid, groups[i], random_int(0, 7) != 0));
+        }
+        for (int i = 0; i < 20; ++i) {
+            celg_chunk_desc desc = celg_chunk_desc_default();
+            celg_span spans[3];
+            for (size_t j = 0; j < 3; ++j) {
+                spans[j] = (celg_span){
+                    .cell_rect = {random_int(-1, 9), random_int(-1, 5), random_int(1, 4),
+                                  random_int(1, 3)},
+                    .pixel_rect = {(float)random_int(-4, 50) * 0.5f, (float)random_int(-4, 50) * 0.5f,
+                                   (float)random_int(0, 20) * 0.5f, (float)random_int(0, 20) * 0.5f}
+                };
+            }
+            desc.group = groups[random_int(0, 3)];
+            desc.z_order = random_int(-1, 1);
+            desc.visible = random_int(0, 9) != 0;
+            const size_t count = (size_t)random_int(1, 3);
+            CHECK_OK((random_int(0, 2) == 0 ? celg_chunk_create_spans
+                                            : celg_chunk_create_pixel_spans)(
+                grid, &desc, spans, count, NULL));
+        }
+        CHECK_OK(celg_grid_set_modal_group(grid, groups[random_int(0, 3)]));
+
+        for (int i = 0; i < 400; ++i) {
+            const float px = (float)random_int(0, 60) * 0.5f;
+            const float py = (float)random_int(0, 60) * 0.5f;
+            ref_pixel_hit expected[64];
+            celg_hit_result hits[64];
+            celg_cell_pos cell;
+            size_t total;
+
+            size_t count = ref_hits(grid, px, py, true, expected, 64);
+            CHECK_OK(celg_hit_test_pixel_all(grid, px, py, hits, 64, &total));
+            check_ref_hits(hits, total, expected, count);
+            celg_hit_result top = pixel_hit(grid, px, py);
+            check_ref_hits(&top, top.kind != CELG_HIT_EMPTY_CELL, expected, count > 0);
+
+            count = ref_hits(grid, px, py, false, expected, 64);
+            CHECK_OK(celg_pixel_to_cell(grid, px, py, &cell));
+            CHECK_OK(celg_hit_test_cell_all(grid, cell.x, cell.y, hits, 64, &total));
+            check_ref_hits(hits, total, expected, count);
+            top = hit_at(grid, cell.x, cell.y);
+            check_ref_hits(&top, top.kind != CELG_HIT_EMPTY_CELL, expected, count > 0);
+        }
+        celg_grid_destroy(grid);
+    }
+}
+
 int main(void)
 {
     test_grid_create_validation();
@@ -2645,5 +3799,20 @@ int main(void)
     test_span_hits();
     test_span_occlusion();
     test_span_navigation();
+    test_pixel_rect_to_cells();
+    test_pixel_chunks();
+    test_pixel_chunk_memory();
+    test_pixel_resize();
+    test_pixel_hits();
+    test_pixel_cursor_setup();
+    test_pixel_newline();
+    test_pixel_row_snap();
+    test_pixel_measured();
+    test_pixel_measured_failures();
+    test_pixel_measured_allocations();
+    test_group_modes();
+    test_inner_priority();
+    test_modal_group();
+    test_random_pixel_hits();
     return EXIT_SUCCESS;
 }

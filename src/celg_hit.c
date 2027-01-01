@@ -4,13 +4,102 @@
 
 /* --- Candidates and priority ---------------------------------------------- */
 
+/* The point of a query. Pixel queries carry the exact position as well. */
+typedef struct hit_point {
+    celg_cell_pos cell;
+    bool has_pixel;
+    float px;
+    float py;
+} hit_point;
+
+/* False if a visible modal group shuts out this group (or NONE) and layer. */
+static bool passes_modal(const celg_grid *grid, celg_group_id group, int32_t layer)
+{
+    const celg_group_slot *modal = celg_internal_group(grid, grid->modal_group);
+    return modal == NULL || !modal->visible || layer > modal->layer ||
+           celg_group_id_eq(group, grid->modal_group);
+}
+
+/* A live chunk's group is NONE or live: groups take their chunks along. */
+static const celg_group_slot *group_of(const celg_grid *grid, const celg_chunk_slot *chunk)
+{
+    return celg_group_id_is_none(chunk->group) ? NULL : &grid->groups[chunk->group.index - 1u];
+}
+
+/* The policy among the chunks of a group and the spans of each chunk. */
+static celg_overlap_policy inner_policy(const celg_grid *grid, const celg_group_slot *group)
+{
+    if (group == NULL || group->overlap_policy == CELG_GROUP_OVERLAP_INHERIT) {
+        return grid->overlap_policy;
+    }
+    return group->overlap_policy == CELG_GROUP_OVERLAP_EARLIER_WINS
+        ? CELG_OVERLAP_EARLIER_WINS : CELG_OVERLAP_LATER_WINS;
+}
+
 bool celg_internal_chunk_hittable(const celg_grid *grid, const celg_chunk_slot *chunk)
 {
     if (!chunk->alive || !chunk->visible || !chunk->interactive) {
         return false;
     }
-    /* A live chunk's group is NONE or live: groups take their chunks along. */
-    return celg_group_id_is_none(chunk->group) || grid->groups[chunk->group.index - 1u].visible;
+    const celg_group_slot *group = group_of(grid, chunk);
+    return (group == NULL || group->visible) &&
+           passes_modal(grid, chunk->group, group != NULL ? group->layer : 0);
+}
+
+static bool needs_exact_test(const celg_chunk_slot *chunk, const hit_point *point)
+{
+    return point->has_pixel && chunk->layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS;
+}
+
+static bool axis_contains(float start, float length, float at)
+{
+    return (double)at >= (double)start && (double)at < (double)start + (double)length;
+}
+
+static bool span_contains(
+    const celg_chunk_slot *chunk,
+    const celg_span *span,
+    const hit_point *point
+)
+{
+    if (needs_exact_test(chunk, point)) {
+        const celg_rect_f32 rect = span->pixel_rect;
+        return axis_contains(rect.x, rect.w, point->px) &&
+               axis_contains(rect.y, rect.h, point->py);
+    }
+    return celg_internal_rect_contains(span->cell_rect, point->cell.x, point->cell.y);
+}
+
+/* True if any span of the chunk may be a hit candidate. */
+static bool may_cover(const celg_grid *grid, const celg_chunk_slot *chunk, const hit_point *point)
+{
+    /* The bounds are in cells, so they say nothing certain about pixels. */
+    return (needs_exact_test(chunk, point) ||
+            celg_internal_rect_contains(chunk->bounds, point->cell.x, point->cell.y)) &&
+           celg_internal_chunk_hittable(grid, chunk);
+}
+
+static bool top_span(
+    const celg_grid *grid,
+    const celg_chunk_slot *chunk,
+    const hit_point *point,
+    size_t *out_span
+)
+{
+    if (!may_cover(grid, chunk, point)) {
+        return false;
+    }
+    /* Scan from the span that wins an overlap. */
+    const bool forward = inner_policy(grid, group_of(grid, chunk)) == CELG_OVERLAP_EARLIER_WINS;
+    const celg_span *spans = celg_internal_spans(chunk);
+    for (size_t i = 0u; i < chunk->span_count; ++i) {
+        const size_t at = forward ? i : chunk->span_count - 1u - i;
+        if (span_contains(chunk, &spans[at], point)) {
+            *out_span = at;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool celg_internal_chunk_covers(
@@ -21,22 +110,8 @@ bool celg_internal_chunk_covers(
     size_t *out_span
 )
 {
-    const celg_chunk_slot *chunk = &grid->chunks[index - 1u];
-    if (!celg_internal_rect_contains(chunk->bounds, x, y) ||
-        !celg_internal_chunk_hittable(grid, chunk)) {
-        return false;
-    }
-    /* Scan from the span that wins an overlap. */
-    const celg_span *spans = celg_internal_spans(chunk);
-    for (size_t i = 0u; i < chunk->span_count; ++i) {
-        const size_t at = grid->overlap_policy == CELG_OVERLAP_EARLIER_WINS
-            ? i : chunk->span_count - 1u - i;
-        if (celg_internal_rect_contains(spans[at].cell_rect, x, y)) {
-            *out_span = at;
-            return true;
-        }
-    }
-    return false;
+    const hit_point point = {.cell = {x, y}};
+    return top_span(grid, &grid->chunks[index - 1u], &point, out_span);
 }
 
 bool celg_internal_group_covers(const celg_grid *grid, uint32_t index, int32_t x, int32_t y)
@@ -44,25 +119,24 @@ bool celg_internal_group_covers(const celg_grid *grid, uint32_t index, int32_t x
     const celg_group_slot *group = &grid->groups[index - 1u];
     return group->alive && group->visible && group->opaque &&
            celg_internal_rect_contains(
-               celg_internal_effective_bounds(grid, group->bounds), x, y);
+               celg_internal_effective_bounds(grid, group->bounds), x, y) &&
+           passes_modal(grid, celg_internal_group_id(grid, index), group->layer);
 }
 
 celg_hit_key celg_internal_chunk_key(const celg_grid *grid, uint32_t index)
 {
     const celg_chunk_slot *chunk = &grid->chunks[index - 1u];
+    const celg_group_slot *group = group_of(grid, chunk);
     celg_hit_key key = {
-        .layer = 0,
-        .container_seq = chunk->order_seq,
+        .layer = group != NULL ? group->layer : 0,
+        .container_seq = group != NULL ? group->order_seq : chunk->order_seq,
         .kind = CELG_HIT_CHUNK,
+        .z_order = group != NULL ? chunk->z_order : 0,
         .chunk_seq = chunk->order_seq,
         .chunk_index = index,
-        .span_index = 0u
+        .span_index = 0u,
+        .inner_policy = inner_policy(grid, group)
     };
-    if (!celg_group_id_is_none(chunk->group)) {
-        const celg_group_slot *group = &grid->groups[chunk->group.index - 1u];
-        key.layer = group->layer;
-        key.container_seq = group->order_seq;
-    }
     return key;
 }
 
@@ -73,9 +147,11 @@ celg_hit_key celg_internal_group_key(const celg_grid *grid, uint32_t index)
         .layer = group->layer,
         .container_seq = group->order_seq,
         .kind = CELG_HIT_GROUP_BACKGROUND,
+        .z_order = 0,
         .chunk_seq = 0u,
         .chunk_index = 0u,
-        .span_index = 0u
+        .span_index = 0u,
+        .inner_policy = inner_policy(grid, group)
     };
     return key;
 }
@@ -93,17 +169,23 @@ bool celg_internal_key_precedes(celg_overlap_policy policy, celg_hit_key a, celg
     if (a.container_seq != b.container_seq) {
         return seq_precedes(policy, a.container_seq, b.container_seq);
     }
-    /* Sequence numbers are unique, so both are in the same group from here. */
+    /* Sequence numbers are unique, so both are in the same container from here
+       and share an inner policy. Different policies never meet, which keeps
+       this a strict total order. */
     if (a.kind != b.kind) {
         return a.kind == CELG_HIT_CHUNK;
     }
+    if (a.z_order != b.z_order) {
+        return a.z_order > b.z_order;
+    }
     if (a.chunk_seq != b.chunk_seq) {
-        return seq_precedes(policy, a.chunk_seq, b.chunk_seq);
+        return seq_precedes(a.inner_policy, a.chunk_seq, b.chunk_seq);
     }
     if (a.chunk_index != b.chunk_index) {
         return a.chunk_index > b.chunk_index;
     }
-    return a.span_index != b.span_index && seq_precedes(policy, a.span_index, b.span_index);
+    return a.span_index != b.span_index &&
+           seq_precedes(a.inner_policy, a.span_index, b.span_index);
 }
 
 /* --- Results --------------------------------------------------------------- */
@@ -187,21 +269,18 @@ celg_status celg_pixel_to_cell(const celg_grid *grid, float px, float py, celg_c
     return CELG_OK;
 }
 
-celg_status celg_hit_test_cell(
-    const celg_grid *grid,
-    int32_t cell_x,
-    int32_t cell_y,
-    celg_hit_result *out_result
-)
+/* False if the pixel lies outside the grid. */
+static bool pixel_point(const celg_grid *grid, float px, float py, hit_point *out_point)
 {
-    if (grid == NULL || out_result == NULL) {
-        return CELG_ERR_INVALID_ARG;
-    }
-    if (!celg_internal_in_grid(grid, cell_x, cell_y)) {
-        *out_result = make_result(CELG_HIT_NONE, cell_x, cell_y);
-        return CELG_OK;
-    }
+    *out_point = (hit_point){.has_pixel = true, .px = px, .py = py};
+    return celg_pixel_to_cell(grid, px, py, &out_point->cell) == CELG_OK;
+}
 
+/* The point must be inside the grid. */
+static celg_hit_result find_top_hit(const celg_grid *grid, const hit_point *point)
+{
+    const int32_t cell_x = point->cell.x;
+    const int32_t cell_y = point->cell.y;
     celg_hit_key best = {0};
     uint32_t best_index = 0u; /* 0 while nothing has been found. */
     for (uint32_t i = 1u; i <= grid->group_used; ++i) {
@@ -216,7 +295,7 @@ celg_status celg_hit_test_cell(
     }
     for (uint32_t i = 1u; i <= grid->chunk_used; ++i) {
         size_t span_index;
-        if (celg_internal_chunk_covers(grid, i, cell_x, cell_y, &span_index)) {
+        if (top_span(grid, &grid->chunks[i - 1u], point, &span_index)) {
             celg_hit_key key = celg_internal_chunk_key(grid, i);
             key.span_index = span_index;
             if (best_index == 0u ||
@@ -228,12 +307,27 @@ celg_status celg_hit_test_cell(
     }
 
     if (best_index == 0u) {
-        *out_result = make_result(CELG_HIT_EMPTY_CELL, cell_x, cell_y);
-    } else if (best.kind == CELG_HIT_CHUNK) {
-        *out_result = chunk_result(grid, best_index, best.span_index, cell_x, cell_y);
-    } else {
-        *out_result = group_result(grid, best_index, cell_x, cell_y);
+        return make_result(CELG_HIT_EMPTY_CELL, cell_x, cell_y);
     }
+    return best.kind == CELG_HIT_CHUNK
+        ? chunk_result(grid, best_index, best.span_index, cell_x, cell_y)
+        : group_result(grid, best_index, cell_x, cell_y);
+}
+
+celg_status celg_hit_test_cell(
+    const celg_grid *grid,
+    int32_t cell_x,
+    int32_t cell_y,
+    celg_hit_result *out_result
+)
+{
+    if (grid == NULL || out_result == NULL) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    const hit_point point = {.cell = {cell_x, cell_y}};
+    *out_result = celg_internal_in_grid(grid, cell_x, cell_y)
+        ? find_top_hit(grid, &point)
+        : make_result(CELG_HIT_NONE, cell_x, cell_y);
     return CELG_OK;
 }
 
@@ -244,16 +338,15 @@ celg_status celg_hit_test_pixel(
     celg_hit_result *out_result
 )
 {
-    celg_cell_pos cell;
+    hit_point point;
 
     if (grid == NULL || out_result == NULL) {
         return CELG_ERR_INVALID_ARG;
     }
-    if (celg_pixel_to_cell(grid, px, py, &cell) != CELG_OK) {
-        *out_result = make_result(CELG_HIT_NONE, 0, 0);
-        return CELG_OK;
-    }
-    return celg_hit_test_cell(grid, cell.x, cell.y, out_result);
+    *out_result = pixel_point(grid, px, py, &point)
+        ? find_top_hit(grid, &point)
+        : make_result(CELG_HIT_NONE, 0, 0);
+    return CELG_OK;
 }
 
 /* Inserts a hit into the sorted prefix of out_hits, dropping the lowest entry
@@ -286,6 +379,47 @@ static void insert_hit(
     out_hits[at] = hit;
 }
 
+/* Collects the hits on a point, or none if it is NULL. */
+static celg_status collect_hits(
+    const celg_grid *grid,
+    const hit_point *point,
+    celg_hit_result *out_hits,
+    size_t capacity,
+    size_t *out_total
+)
+{
+    size_t total = 0u;
+    size_t count = 0u;
+
+    for (uint32_t i = 1u; point != NULL && i <= grid->group_used; ++i) {
+        if (celg_internal_group_covers(grid, i, point->cell.x, point->cell.y)) {
+            ++total;
+            if (capacity > 0u) {
+                insert_hit(grid, out_hits, capacity, &count,
+                           group_result(grid, i, point->cell.x, point->cell.y));
+            }
+        }
+    }
+    for (uint32_t i = 1u; point != NULL && i <= grid->chunk_used; ++i) {
+        const celg_chunk_slot *chunk = &grid->chunks[i - 1u];
+        if (!may_cover(grid, chunk, point)) {
+            continue;
+        }
+        const celg_span *spans = celg_internal_spans(chunk);
+        for (size_t j = 0u; j < chunk->span_count; ++j) {
+            if (!span_contains(chunk, &spans[j], point)) {
+                continue;
+            }
+            ++total;
+            if (capacity > 0u) {
+                insert_hit(grid, out_hits, capacity, &count,
+                           chunk_result(grid, i, j, point->cell.x, point->cell.y));
+            }
+        }
+    }
+    return celg_internal_array_status(out_hits, capacity, total, out_total);
+}
+
 celg_status celg_hit_test_cell_all(
     const celg_grid *grid,
     int32_t cell_x,
@@ -295,40 +429,28 @@ celg_status celg_hit_test_cell_all(
     size_t *out_total
 )
 {
-    size_t total = 0u;
-    size_t count = 0u;
+    if (grid == NULL || (out_hits == NULL && capacity > 0u)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    const hit_point point = {.cell = {cell_x, cell_y}};
+    return collect_hits(grid, celg_internal_in_grid(grid, cell_x, cell_y) ? &point : NULL,
+                        out_hits, capacity, out_total);
+}
+
+celg_status celg_hit_test_pixel_all(
+    const celg_grid *grid,
+    float px,
+    float py,
+    celg_hit_result *out_hits,
+    size_t capacity,
+    size_t *out_total
+)
+{
+    hit_point point;
 
     if (grid == NULL || (out_hits == NULL && capacity > 0u)) {
         return CELG_ERR_INVALID_ARG;
     }
-    if (celg_internal_in_grid(grid, cell_x, cell_y)) {
-        for (uint32_t i = 1u; i <= grid->group_used; ++i) {
-            if (celg_internal_group_covers(grid, i, cell_x, cell_y)) {
-                ++total;
-                if (capacity > 0u) {
-                    insert_hit(grid, out_hits, capacity, &count,
-                               group_result(grid, i, cell_x, cell_y));
-                }
-            }
-        }
-        for (uint32_t i = 1u; i <= grid->chunk_used; ++i) {
-            const celg_chunk_slot *chunk = &grid->chunks[i - 1u];
-            if (!celg_internal_rect_contains(chunk->bounds, cell_x, cell_y) ||
-                !celg_internal_chunk_hittable(grid, chunk)) {
-                continue;
-            }
-            const celg_span *spans = celg_internal_spans(chunk);
-            for (size_t j = 0u; j < chunk->span_count; ++j) {
-                if (!celg_internal_rect_contains(spans[j].cell_rect, cell_x, cell_y)) {
-                    continue;
-                }
-                ++total;
-                if (capacity > 0u) {
-                    insert_hit(grid, out_hits, capacity, &count,
-                               chunk_result(grid, i, j, cell_x, cell_y));
-                }
-            }
-        }
-    }
-    return celg_internal_array_status(out_hits, capacity, total, out_total);
+    return collect_hits(grid, pixel_point(grid, px, py, &point) ? &point : NULL,
+                        out_hits, capacity, out_total);
 }

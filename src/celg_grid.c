@@ -256,7 +256,8 @@ void celg_grid_clear(celg_grid *grid)
         return;
     }
     /* Chunks first, so each group is already empty when it is destroyed. Going
-       backwards makes the lowest indices the first to be reused. */
+       backwards makes the lowest indices the first to be reused. Destroying the
+       modal group also resets grid->modal_group. */
     for (uint32_t i = grid->chunk_used; i > 0u; --i) {
         if (grid->chunks[i - 1u].alive) {
             celg_internal_release_chunk(grid, i);
@@ -280,13 +281,25 @@ celg_status celg_grid_resize(
     if (grid == NULL || !valid_dimensions(cols, rows, cell_w, cell_h)) {
         return CELG_ERR_INVALID_ARG;
     }
+    /* Check every chunk before changing anything. */
+    for (uint32_t i = 0u; i < grid->chunk_used; ++i) {
+        const celg_chunk_slot *chunk = &grid->chunks[i];
+        celg_rect_i32 bounds;
+        if (chunk->alive && chunk->layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS) {
+            const celg_status status =
+                celg_internal_chunk_bounds(chunk, cell_w, cell_h, &bounds);
+            if (status != CELG_OK) {
+                return status;
+            }
+        }
+    }
     grid->cols = cols;
     grid->rows = rows;
     grid->cell_w = cell_w;
     grid->cell_h = cell_h;
     for (uint32_t i = 0u; i < grid->chunk_used; ++i) {
         if (grid->chunks[i].alive) {
-            celg_internal_update_pixel_rects(grid, &grid->chunks[i]);
+            celg_internal_update_rects(grid, &grid->chunks[i]);
         }
     }
     return CELG_OK;
@@ -323,5 +336,28 @@ celg_status celg_grid_get_overlap_policy(const celg_grid *grid, celg_overlap_pol
         return CELG_ERR_INVALID_ARG;
     }
     *out_policy = grid->overlap_policy;
+    return CELG_OK;
+}
+
+celg_status celg_grid_set_modal_group(celg_grid *grid, celg_group_id group)
+{
+    if (grid == NULL) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    if (celg_group_id_is_none(group)) {
+        group = CELG_GROUP_NONE; /* Drop a stray generation. */
+    } else if (celg_internal_group(grid, group) == NULL) {
+        return CELG_ERR_INVALID_HANDLE;
+    }
+    grid->modal_group = group;
+    return CELG_OK;
+}
+
+celg_status celg_grid_get_modal_group(const celg_grid *grid, celg_group_id *out_group)
+{
+    if (grid == NULL || out_group == NULL) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    *out_group = grid->modal_group;
     return CELG_OK;
 }

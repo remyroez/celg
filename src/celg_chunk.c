@@ -1,11 +1,19 @@
 #include "celg_internal.h"
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
 static bool valid_cell_rect(celg_rect_i32 rect)
 {
     return rect.w > 0 && rect.h > 0;
+}
+
+static bool valid_pixel_rect(celg_rect_f32 rect)
+{
+    return isfinite(rect.x) && isfinite(rect.y) &&
+           isfinite(rect.w) && rect.w >= 0.0f &&
+           isfinite(rect.h) && rect.h >= 0.0f;
 }
 
 /* Copies user data into a fresh buffer; *out_copy is NULL for size 0. The
@@ -50,24 +58,96 @@ static void free_spans(celg_grid *grid, celg_chunk_slot *chunk)
     chunk->span_count = 0u;
 }
 
-void celg_internal_update_pixel_rects(const celg_grid *grid, celg_chunk_slot *chunk)
+/* --- Span geometry --------------------------------------------------------- */
+
+/* Finds the cells touched by [start_px, start_px + length_px), at least one. */
+static celg_status axis_to_cells(
+    float start_px,
+    float length_px,
+    float cell_size,
+    int32_t *out_start,
+    int32_t *out_length
+)
 {
-    celg_span *spans = chunk->spans != NULL ? chunk->spans : &chunk->span;
-    for (size_t i = 0u; i < chunk->span_count; ++i) {
-        spans[i].pixel_rect = celg_internal_pixel_rect(grid, spans[i].cell_rect);
+    const double cell = (double)cell_size;
+    const double end_px = (double)start_px + (double)length_px;
+    const double start = floor((double)start_px / cell);
+    double end = ceil(end_px / cell);
+
+    if (!(start >= (double)INT32_MIN && start <= (double)INT32_MAX)) {
+        return CELG_ERR_OUT_OF_BOUNDS;
     }
+    /* An empty extent, or one that vanished in the sum, on a cell boundary. */
+    if (end <= start) {
+        end = start + 1.0;
+    }
+    /* A quotient rounded down must not leave the extent uncovered. Check the
+       range first: only there does adding 1 change the value. */
+    while (end - start <= (double)INT32_MAX && end * cell < end_px) {
+        end += 1.0;
+    }
+    if (!(end - start <= (double)INT32_MAX)) {
+        return CELG_ERR_OUT_OF_BOUNDS;
+    }
+    *out_start = (int32_t)start;
+    *out_length = (int32_t)(end - start);
+    return CELG_OK;
 }
 
-/* Bounding box of at least one valid span. */
-static celg_status bounding_rect(const celg_span *spans, size_t count, celg_rect_i32 *out_rect)
+static celg_status rect_to_cells(
+    celg_rect_f32 rect,
+    float cell_w,
+    float cell_h,
+    celg_rect_i32 *out_rect
+)
 {
-    int32_t x0 = spans[0].cell_rect.x;
-    int32_t y0 = spans[0].cell_rect.y;
+    celg_rect_i32 cells = {0, 0, 0, 0};
+    celg_status status = axis_to_cells(rect.x, rect.w, cell_w, &cells.x, &cells.w);
+    if (status == CELG_OK) {
+        status = axis_to_cells(rect.y, rect.h, cell_h, &cells.y, &cells.h);
+    }
+    if (status == CELG_OK) {
+        *out_rect = cells;
+    }
+    return status;
+}
+
+celg_status celg_pixel_rect_to_cells(
+    const celg_grid *grid,
+    celg_rect_f32 pixel_rect,
+    celg_rect_i32 *out_cell_rect
+)
+{
+    if (grid == NULL || out_cell_rect == NULL || !valid_pixel_rect(pixel_rect)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    return rect_to_cells(pixel_rect, grid->cell_w, grid->cell_h, out_cell_rect);
+}
+
+/* Cell bounding box of at least one valid span. For PIXEL_CONTINUOUS, the cells
+   are computed from the pixel rectangles and cell_rect is not read. */
+static celg_status bounding_cells(
+    celg_layout_mode layout_mode,
+    const celg_span *spans,
+    size_t count,
+    float cell_w,
+    float cell_h,
+    celg_rect_i32 *out_rect
+)
+{
+    int32_t x0 = INT32_MAX;
+    int32_t y0 = INT32_MAX;
     int64_t x1 = INT64_MIN;
     int64_t y1 = INT64_MIN;
 
     for (size_t i = 0u; i < count; ++i) {
-        const celg_rect_i32 rect = spans[i].cell_rect;
+        celg_rect_i32 rect = spans[i].cell_rect;
+        if (layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS) {
+            const celg_status status = rect_to_cells(spans[i].pixel_rect, cell_w, cell_h, &rect);
+            if (status != CELG_OK) {
+                return status;
+            }
+        }
         const int64_t right = (int64_t)rect.x + rect.w;
         const int64_t bottom = (int64_t)rect.y + rect.h;
         x0 = rect.x < x0 ? rect.x : x0;
@@ -82,6 +162,68 @@ static celg_status bounding_rect(const celg_span *spans, size_t count, celg_rect
     return CELG_OK;
 }
 
+celg_status celg_internal_chunk_bounds(
+    const celg_chunk_slot *chunk,
+    float cell_w,
+    float cell_h,
+    celg_rect_i32 *out_bounds
+)
+{
+    return bounding_cells(chunk->layout_mode, celg_internal_spans(chunk), chunk->span_count,
+                          cell_w, cell_h, out_bounds);
+}
+
+void celg_internal_update_rects(const celg_grid *grid, celg_chunk_slot *chunk)
+{
+    celg_span *spans = chunk->spans != NULL ? chunk->spans : &chunk->span;
+
+    if (chunk->layout_mode != CELG_LAYOUT_PIXEL_CONTINUOUS) {
+        for (size_t i = 0u; i < chunk->span_count; ++i) {
+            spans[i].pixel_rect = celg_internal_pixel_rect(grid, spans[i].cell_rect);
+        }
+        return;
+    }
+    /* The caller has made sure that none of this fails. */
+    for (size_t i = 0u; i < chunk->span_count; ++i) {
+        (void)rect_to_cells(
+            spans[i].pixel_rect, grid->cell_w, grid->cell_h, &spans[i].cell_rect);
+    }
+    (void)celg_internal_chunk_bounds(chunk, grid->cell_w, grid->cell_h, &chunk->bounds);
+}
+
+static float to_float(double value)
+{
+    return value <= (double)FLT_MAX ? (float)value : INFINITY;
+}
+
+/* Pixel bounding box of a chunk. */
+static celg_rect_f32 bounding_pixels(const celg_grid *grid, const celg_chunk_slot *chunk)
+{
+    if (chunk->layout_mode != CELG_LAYOUT_PIXEL_CONTINUOUS) {
+        return celg_internal_pixel_rect(grid, chunk->bounds);
+    }
+    const celg_span *spans = celg_internal_spans(chunk);
+    float x0 = spans[0].pixel_rect.x;
+    float y0 = spans[0].pixel_rect.y;
+    for (size_t i = 1u; i < chunk->span_count; ++i) {
+        x0 = spans[i].pixel_rect.x < x0 ? spans[i].pixel_rect.x : x0;
+        y0 = spans[i].pixel_rect.y < y0 ? spans[i].pixel_rect.y : y0;
+    }
+    /* Relative to the corner, so that the size of a single span is exact. */
+    double w = 0.0;
+    double h = 0.0;
+    for (size_t i = 0u; i < chunk->span_count; ++i) {
+        const celg_rect_f32 rect = spans[i].pixel_rect;
+        const double right = (double)rect.x - (double)x0 + (double)rect.w;
+        const double bottom = (double)rect.y - (double)y0 + (double)rect.h;
+        w = right > w ? right : w;
+        h = bottom > h ? bottom : h;
+    }
+    return (celg_rect_f32){x0, y0, to_float(w), to_float(h)};
+}
+
+/* --- Creation ---------------------------------------------------------------- */
+
 celg_chunk_desc celg_chunk_desc_default(void)
 {
     celg_chunk_desc desc = {
@@ -93,29 +235,17 @@ celg_chunk_desc celg_chunk_desc_default(void)
         .interactive = true,
         .user_data = NULL,
         .user_data_size = 0u,
-        .tag = 0u
+        .tag = 0u,
+        .z_order = 0
     };
     return desc;
 }
 
-celg_status celg_chunk_create(
+/* Only reads the span rectangles that layout_mode treats as given. */
+static celg_status create_chunk(
     celg_grid *grid,
     const celg_chunk_desc *desc,
-    celg_chunk_id *out_id
-)
-{
-    celg_span span = {.cell_rect = {0, 0, 0, 0}};
-    if (desc != NULL) {
-        span.cell_rect = desc->cell_rect;
-        span.elem_offset = desc->elem_offset;
-        span.elem_length = desc->elem_length;
-    }
-    return celg_chunk_create_spans(grid, desc, &span, 1u, out_id);
-}
-
-celg_status celg_chunk_create_spans(
-    celg_grid *grid,
-    const celg_chunk_desc *desc,
+    celg_layout_mode layout_mode,
     const celg_span *spans,
     size_t span_count,
     celg_chunk_id *out_id
@@ -133,12 +263,15 @@ celg_status celg_chunk_create_spans(
         return CELG_ERR_OUT_OF_MEMORY;
     }
     for (size_t i = 0u; i < span_count; ++i) {
-        if (!valid_cell_rect(spans[i].cell_rect)) {
+        if (layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS
+                ? !valid_pixel_rect(spans[i].pixel_rect)
+                : !valid_cell_rect(spans[i].cell_rect)) {
             return CELG_ERR_INVALID_ARG;
         }
     }
     celg_rect_i32 bounds;
-    celg_status status = bounding_rect(spans, span_count, &bounds);
+    celg_status status = bounding_cells(
+        layout_mode, spans, span_count, grid->cell_w, grid->cell_h, &bounds);
     if (status != CELG_OK) {
         return status;
     }
@@ -157,6 +290,8 @@ celg_status celg_chunk_create_spans(
         .visible = desc->visible,
         .interactive = desc->interactive,
         .group = group != NULL ? desc->group : CELG_GROUP_NONE,
+        .layout_mode = layout_mode,
+        .z_order = desc->z_order,
         .bounds = bounds,
         .span_count = span_count,
         .tag = desc->tag,
@@ -188,7 +323,7 @@ celg_status celg_chunk_create_spans(
         }
         grid->chunks = grown;
     }
-    celg_internal_update_pixel_rects(grid, &created);
+    celg_internal_update_rects(grid, &created);
 
     created.order_seq = celg_internal_next_seq(grid);
     created.generation = 1u;
@@ -209,6 +344,58 @@ celg_status celg_chunk_create_spans(
         *out_id = celg_internal_chunk_id(grid, index);
     }
     return CELG_OK;
+}
+
+celg_status celg_chunk_create_spans(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    const celg_span *spans,
+    size_t span_count,
+    celg_chunk_id *out_id
+)
+{
+    return create_chunk(grid, desc, CELG_LAYOUT_CELL_SNAP, spans, span_count, out_id);
+}
+
+celg_status celg_chunk_create(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    celg_chunk_id *out_id
+)
+{
+    celg_span span = {.cell_rect = {0, 0, 0, 0}};
+    if (desc != NULL) {
+        span.cell_rect = desc->cell_rect;
+        span.elem_offset = desc->elem_offset;
+        span.elem_length = desc->elem_length;
+    }
+    return celg_chunk_create_spans(grid, desc, &span, 1u, out_id);
+}
+
+celg_status celg_chunk_create_pixel_spans(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    const celg_span *spans,
+    size_t span_count,
+    celg_chunk_id *out_id
+)
+{
+    return create_chunk(grid, desc, CELG_LAYOUT_PIXEL_CONTINUOUS, spans, span_count, out_id);
+}
+
+celg_status celg_chunk_create_pixel_rect(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    celg_rect_f32 pixel_rect,
+    celg_chunk_id *out_id
+)
+{
+    celg_span span = {.pixel_rect = pixel_rect};
+    if (desc != NULL) {
+        span.elem_offset = desc->elem_offset;
+        span.elem_length = desc->elem_length;
+    }
+    return celg_chunk_create_pixel_spans(grid, desc, &span, 1u, out_id);
 }
 
 celg_status celg_internal_pixels_to_cells(float pixels, float cell_size, int32_t *out_cells)
@@ -316,13 +503,15 @@ celg_status celg_chunk_get_info(
         .id = id,
         .group = chunk->group,
         .cell_rect = chunk->bounds,
-        .pixel_rect = celg_internal_pixel_rect(grid, chunk->bounds),
+        .pixel_rect = bounding_pixels(grid, chunk),
         .span_count = chunk->span_count,
         .user_data_size = chunk->user_data_size,
         .visible = chunk->visible,
         .interactive = chunk->interactive,
         .order_seq = chunk->order_seq,
-        .tag = chunk->tag
+        .tag = chunk->tag,
+        .z_order = chunk->z_order,
+        .layout_mode = chunk->layout_mode
     };
     return CELG_OK;
 }
@@ -395,6 +584,26 @@ celg_status celg_chunk_set_user_data(
     return status;
 }
 
+/* Replaces all spans by one, which keeps the element range of the first. The
+   rectangle that layout_mode derives is filled in. */
+static void set_single_span(
+    celg_grid *grid,
+    celg_chunk_slot *chunk,
+    celg_layout_mode layout_mode,
+    celg_rect_i32 cell_rect,
+    celg_rect_f32 pixel_rect
+)
+{
+    chunk->span = celg_internal_spans(chunk)[0];
+    free_spans(grid, chunk);
+    chunk->span.cell_rect = cell_rect;
+    chunk->span.pixel_rect = pixel_rect;
+    chunk->span_count = 1u;
+    chunk->layout_mode = layout_mode;
+    chunk->bounds = cell_rect;
+    celg_internal_update_rects(grid, chunk);
+}
+
 celg_status celg_chunk_set_cell_rect(celg_grid *grid, celg_chunk_id id, celg_rect_i32 cell_rect)
 {
     celg_chunk_slot *chunk = NULL;
@@ -403,13 +612,35 @@ celg_status celg_chunk_set_cell_rect(celg_grid *grid, celg_chunk_id id, celg_rec
     }
     const celg_status status = find_chunk(grid, id, &chunk);
     if (status == CELG_OK) {
-        /* Only the element range of the first span survives. */
-        chunk->span = celg_internal_spans(chunk)[0];
-        free_spans(grid, chunk);
-        chunk->span.cell_rect = cell_rect;
-        chunk->span_count = 1u;
-        chunk->bounds = cell_rect;
-        celg_internal_update_pixel_rects(grid, chunk);
+        set_single_span(grid, chunk, CELG_LAYOUT_CELL_SNAP, cell_rect,
+                        (celg_rect_f32){0.0f, 0.0f, 0.0f, 0.0f});
+    }
+    return status;
+}
+
+celg_status celg_chunk_set_pixel_rect(celg_grid *grid, celg_chunk_id id, celg_rect_f32 pixel_rect)
+{
+    celg_chunk_slot *chunk = NULL;
+    celg_rect_i32 cell_rect;
+    if (!valid_pixel_rect(pixel_rect)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    celg_status status = find_chunk(grid, id, &chunk);
+    if (status == CELG_OK) {
+        status = rect_to_cells(pixel_rect, grid->cell_w, grid->cell_h, &cell_rect);
+    }
+    if (status == CELG_OK) {
+        set_single_span(grid, chunk, CELG_LAYOUT_PIXEL_CONTINUOUS, cell_rect, pixel_rect);
+    }
+    return status;
+}
+
+celg_status celg_chunk_set_z_order(celg_grid *grid, celg_chunk_id id, int32_t z_order)
+{
+    celg_chunk_slot *chunk = NULL;
+    const celg_status status = find_chunk(grid, id, &chunk);
+    if (status == CELG_OK) {
+        chunk->z_order = z_order;
     }
     return status;
 }

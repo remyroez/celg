@@ -546,8 +546,9 @@ celg_status celg_group_get_chunks(
   * `span_count * sizeof(celg_span)` が `size_t` をオーバーフローする場合は、配列を読み取らず `CELG_ERR_OUT_OF_MEMORY` を返す。
 * `celg_pixel_rect_to_cells`:
   * `grid == NULL || out_cell_rect == NULL`、または `pixel_rect` のいずれかが NaN・Inf、または `pixel_rect.w < 0.0f || pixel_rect.h < 0.0f` は `CELG_ERR_INVALID_ARG`。
-  * `double` 精度で `x0 = floor(px.x / cell_w)` を算出し、`px.w == 0.0f` なら `x1 = x0 + 1.0`、そうでなければ `x1 = ceil((px.x + px.w) / cell_w)` とし、カバレッジガード（`x1 * cell_w < px.x + px.w` なら `x1 += 1.0`）を適用する（Y 軸も同様）。
+  * `double` 精度で `x0 = floor(px.x / cell_w)` を算出し、`px.w == 0.0f` または `double` 加算で端点が一致する極小幅の場合は `x1 = x0 + 1.0`（最低 1 セル）、そうでなければ `x1 = ceil((px.x + px.w) / cell_w)` とし、カバレッジガード（`x1 * cell_w < px.x + px.w` なら `x1 += 1.0`）を適用する（Y 軸も同様）。
   * `x0`, `y0`, `x1 - x0`, `y1 - y0` のいずれかが `int32_t` 範囲外または幅・高さが `INT32_MAX` を超える場合は `CELG_ERR_OUT_OF_BOUNDS`。
+  * 厳密包含不変条件（`pixel_rect ⊆ cell_rect * cell_size`）を守るため丸め許容誤差は設けない。そのため `13.3` や `1.1` など 2 進浮動小数で厳密表現できない `cell_h` と `CELG_LINE_ADVANCE_CELL_ROW_SNAP` を組み合わせた場合、ちょうど 1 セル高の要素でも行境界の 1-ULP 切り上げにより `cell_rect.h == 2` と逆算されることがある（精密ピクセルヒットテスト `celg_hit_test_pixel` には影響しない）。
 * `celg_chunk_create_pixel_rect` / `celg_chunk_create_pixel_spans`:
   * `layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS` のチャンクを作成する。`desc->cell_rect` は無視する。
   * 各スパンの `pixel_rect` を検証（NaN・Inf 不可、`w >= 0 && h >= 0`）し、`celg_pixel_rect_to_cells` で `cell_rect` を逆算する。
@@ -558,7 +559,7 @@ celg_status celg_group_get_chunks(
 * `celg_chunk_set_pixel_rect`:
   * `pixel_rect` を検証・逆算し、先頭スパンの `elem_offset` / `elem_length` を維持した `CELG_LAYOUT_PIXEL_CONTINUOUS` の単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。
 * `celg_chunk_set_z_order`:
-  * 同一明示グループ内でのローカル優先度 `z_order` を更新する（大きいほど優先）。無効ハンドルは `CELG_ERR_INVALID_HANDLE`。
+  * 同一明示グループ内でのローカル優先度 `z_order` を更新する（大きいほど優先）。無効ハンドルは `CELG_ERR_INVALID_HANDLE`。`CELG_GROUP_NONE` 所属チャンクでも値は保持するが、優先度比較には影響しない。
 * `celg_chunk_create` / `celg_chunk_create_from_pixels` 失敗時:
   * `out_id == NULL` を許容する（`celg_cursor_put_cells` のみ `out_id` 必須）。失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
 * `celg_group_chunk_count`:
@@ -652,13 +653,14 @@ celg_status celg_cursor_put_measured(
 * `celg_cursor_set_bounds` / `celg_cursor_set_bounds_px`:
   * `w == 0 && h == 0` は無制限扱い。負値または片方のみ `0`、NaN・Inf（`bounds_px`）は `CELG_ERR_INVALID_ARG`。
 * `celg_cursor_set_layout_mode` / `celg_cursor_set_wrap_mode` / `celg_cursor_set_line_advance_mode`:
-  * `cursor == NULL` または未定義列挙値は `CELG_ERR_INVALID_ARG`。
+  * `cursor == NULL` または未定義列挙値は `CELG_ERR_INVALID_ARG`。`celg_cursor_set_layout_mode` はモードのみ変更し、座標換算は行わない。
 * `celg_cursor_newline`:
   * `cursor == NULL` は `CELG_ERR_INVALID_ARG`。
   * `layout_mode == CELG_LAYOUT_CELL_SNAP` の場合: `advance_mode == CELG_LINE_ADVANCE_FIXED` なら `step = cursor->line_height`、それ以外（`MAX_HEIGHT` / `CELL_ROW_SNAP`）なら `step = max(cursor->line_height, cursor->current_line_height)`。`pos.y + step` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos.x = origin.x; pos.y += step; current_line_height = 0;`。
-  * `layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS` の場合: `cell_w` / `cell_h` が正の有限値でなければ `CELG_ERR_INVALID_ARG`。`min_h = (double)line_height * (double)cell_h` に対し、`FIXED` なら `next_y = pos_px.y + min_h`、`MAX_HEIGHT` なら `next_y = pos_px.y + max(min_h, (double)current_line_height_px)`、`CELL_ROW_SNAP` なら `next_y = ceil((pos_px.y + max(min_h, (double)current_line_height_px)) / (double)cell_h) * (double)cell_h`。非有限または `floor(next_y / cell_h)` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos_px = {origin_px.x, (float)next_y}; current_line_height_px = 0.0f;`、`pos` を `floor(pos_px / cell)` へ同期する。
+  * `layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS` の場合: `cell_w` / `cell_h` が正の有限値でなければ `CELG_ERR_INVALID_ARG`。`min_h = (double)line_height * (double)cell_h` に対し、`FIXED` なら `next_y = pos_px.y + min_h`、`MAX_HEIGHT` なら `next_y = pos_px.y + max(min_h, (double)current_line_height_px)`。`CELL_ROW_SNAP` の場合は、非二進小数 `cell_h` での行飛ばしを防ぐため、現在の `pos_px.y` が `cur_row = floor((double)pos_px.y / cell_h)` に対する格納境界値（`exact = cur_row * cell_h` 以上の最小 `float`、`row_to_float_ceil`）と一致していれば `cur_y = cur_row * cell_h` を起点とし（そうでなければ `cur_y = (double)pos_px.y`）、`next_row = ceil((cur_y + max(min_h, (double)current_line_height_px)) / cell_h)` を求めて `row_to_float_ceil(next_row * cell_h)` を格納する（2 進厳密表現可能な `cell_h` では単純式と一致する）。非有限または `floor(next_y / cell_h)` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos_px = {origin_px.x, stored_next_y}; current_line_height_px = 0.0f;`、`pos` を `floor(pos_px / cell)` へ同期する（`CELL_ROW_SNAP` で境界一致時は `pos.y = (int32_t)next_row`）。
 * `celg_cursor_put_cells`:
   * `grid == NULL || cursor == NULL || desc == NULL || out_id == NULL` または `cell_w <= 0 || cell_h <= 0`、不正な `cursor` 設定（`wrap_mode` / `advance_mode` / `bounds`）は `CELG_ERR_INVALID_ARG`。
+  * セル座標側メンバのみを使用し、`pos_px` は変更しない（ピクセルカーソルと混用して続けて `celg_cursor_put_measured` を呼ぶと重なり得る）。
   * `wrap_mode == CELG_WRAP_CELL` のとき、実効折り返し領域（`cursor->bounds`、無制限なら所属グループ `effective_bounds`、未所属ならグリッド全体 `[0, 0, cols, rows)`）に対して `region_right = (int64_t)region.x + region.w` を求め、`pos.x >= region_right` または（行途中 `pos.x > origin.x` で `(int64_t)pos.x + cell_w > region_right`）なら仮想改行してから配置する（行頭で `cell_w > region.w` の場合は分割不可要素としてそのまま配置）。
   * `pos.x + cell_w` が `int32_t` を超える場合、または自動改行時の `pos.y + step` が `int32_t` 範囲を超える場合はチャンク生成前・カーソル変更前に `CELG_ERR_OUT_OF_BOUNDS`。
   * 成功時のみ `cursor->pos` を更新し（`pos.x += cell_w`）、`current_line_height = max(current_line_height, cell_h)` を反映する。`cursor->line_height` 自体は自動変更しない。
@@ -681,9 +683,8 @@ celg_status celg_cursor_put_measured(
     * `CELG_WRAP_CELL` 時は `rem_px = region_right_px - sim.pos_px.x` を算出し、`rem_px <= 0.0` なら（`origin_px.x >= region_right_px` なら `CELG_ERR_OUT_OF_BOUNDS`）自動改行して再評価。`available_width_px = min(rem_px, (double)FLT_MAX)` を渡す。
     * `!isfinite(mr.advance_x_px) || mr.advance_x_px < 0.0f` は `CELG_ERR_INVALID_ARG`。送り幅 `adv_px = mr.advance_x_px > 0.0f ? mr.advance_x_px : mr.width_px`。
     * `mr.elem_count == 0` の処理は `CELL_SNAP` と同様（行途中 `sim.pos_px.x > sim.origin_px.x` なら自動改行して再計測、行頭なら `CELG_ERR_OUT_OF_BOUNDS`）。
-    * `CELG_WRAP_CELL` で行途中かつ `max(mr.width_px, adv_px) > rem_px`（ただし `mr.width_px <= available_width_px` の丸め許容を除く）なら配置せず自動改行して再計測。
-    * `Span`（`pixel_rect = {sim.pos_px.x, sim.pos_px.y, mr.width_px, mr.height_px}`, `elem_offset = cur_off`, `elem_length = mr.elem_count`）を追加し、`sim.pos_px.x += adv_px`、`sim.current_line_height_px = max(sim.current_line_height_px, mr.height_px)`、`cur_off += mr.elem_count`、`rem -= mr.elem_count` と進める。
-    * 最終コミットは `celg_chunk_create_pixel_spans` で行う（単一スパン時の一時ヒープ確保 0 回および失敗時の完全ロールバックを保証）。
+    * `CELG_WRAP_CELL` で行途中かつ描画幅 `mr.width_px > available_width_px` の場合は配置せず自動改行して再計測する（`advance_x_px` のみが右端を越えても折り返さない）。
+    * `Span`（`pixel_rect = {sim.pos_px.x, sim.pos_px.y, mr.width_px, mr.height_px}`, `elem_offset = cur_off`, `elem_length = mr.elem_count`）を追加し、`sim.pos_px.x += adv_px`、`sim.current_line_height_px = max(sim.current_line_height_px, mr.height_px)`、`cur_off += mr.elem_count`、`rem -= mr.elem_count` と進める。配置後は `sim.pos` を `floor(sim.pos_px / cell)` に同期し（`int32_t` 超過時は `CELG_ERR_OUT_OF_BOUNDS`）、最終コミットは `celg_chunk_create_pixel_spans` で行う（単一スパン時の一時ヒープ確保 0 回および失敗時の完全ロールバックを保証）。
 
 ---
 

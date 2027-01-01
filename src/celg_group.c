@@ -1,12 +1,10 @@
 #include "celg_internal.h"
 
-static celg_status check_modes(celg_layout_mode layout, celg_wrap_mode wrap)
+static bool valid_group_policy(celg_group_overlap_policy policy)
 {
-    if ((layout != CELG_LAYOUT_CELL_SNAP && layout != CELG_LAYOUT_PIXEL_CONTINUOUS) ||
-        !celg_internal_valid_wrap_mode(wrap)) {
-        return CELG_ERR_INVALID_ARG;
-    }
-    return layout == CELG_LAYOUT_CELL_SNAP ? CELG_OK : CELG_ERR_UNSUPPORTED;
+    return policy == CELG_GROUP_OVERLAP_INHERIT ||
+           policy == CELG_GROUP_OVERLAP_LATER_WINS ||
+           policy == CELG_GROUP_OVERLAP_EARLIER_WINS;
 }
 
 celg_group_desc celg_group_desc_default(void)
@@ -18,7 +16,8 @@ celg_group_desc celg_group_desc_default(void)
         .opaque = false,
         .layout_mode = CELG_LAYOUT_CELL_SNAP,
         .wrap_mode = CELG_WRAP_NONE,
-        .tag = 0u
+        .tag = 0u,
+        .overlap_policy = CELG_GROUP_OVERLAP_INHERIT
     };
     return desc;
 }
@@ -32,12 +31,11 @@ celg_status celg_group_create(
     if (out_id != NULL) {
         *out_id = CELG_GROUP_NONE;
     }
-    if (grid == NULL || desc == NULL || !celg_internal_valid_bounds(desc->bounds)) {
+    if (grid == NULL || desc == NULL || !celg_internal_valid_bounds(desc->bounds) ||
+        !celg_internal_valid_layout_mode(desc->layout_mode) ||
+        !celg_internal_valid_wrap_mode(desc->wrap_mode) ||
+        !valid_group_policy(desc->overlap_policy)) {
         return CELG_ERR_INVALID_ARG;
-    }
-    const celg_status mode_status = check_modes(desc->layout_mode, desc->wrap_mode);
-    if (mode_status != CELG_OK) {
-        return mode_status;
     }
 
     if (grid->group_free == 0u && grid->group_used == grid->group_capacity) {
@@ -69,7 +67,8 @@ celg_status celg_group_create(
         .layout_mode = desc->layout_mode,
         .wrap_mode = desc->wrap_mode,
         .order_seq = order_seq,
-        .tag = desc->tag
+        .tag = desc->tag,
+        .overlap_policy = desc->overlap_policy
     };
     ++grid->group_count;
     if (out_id != NULL) {
@@ -108,6 +107,9 @@ celg_status celg_group_destroy(celg_grid *grid, celg_group_id id)
     group->next_free = grid->group_free;
     grid->group_free = id.index;
     --grid->group_count;
+    if (celg_group_id_eq(grid->modal_group, id)) {
+        grid->modal_group = CELG_GROUP_NONE;
+    }
     return CELG_OK;
 }
 
@@ -140,7 +142,8 @@ celg_status celg_group_get_info(
         .wrap_mode = group->wrap_mode,
         .order_seq = group->order_seq,
         .tag = group->tag,
-        .chunk_count = group->chunk_count
+        .chunk_count = group->chunk_count,
+        .overlap_policy = group->overlap_policy
     };
     return CELG_OK;
 }
@@ -198,6 +201,23 @@ celg_status celg_group_set_opaque(celg_grid *grid, celg_group_id id, bool opaque
     return status;
 }
 
+celg_status celg_group_set_layout_mode(
+    celg_grid *grid,
+    celg_group_id id,
+    celg_layout_mode layout_mode
+)
+{
+    celg_group_slot *group = NULL;
+    if (!celg_internal_valid_layout_mode(layout_mode)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    const celg_status status = find_group(grid, id, &group);
+    if (status == CELG_OK) {
+        group->layout_mode = layout_mode;
+    }
+    return status;
+}
+
 celg_status celg_group_set_wrap_mode(celg_grid *grid, celg_group_id id, celg_wrap_mode wrap_mode)
 {
     celg_group_slot *group = NULL;
@@ -207,6 +227,23 @@ celg_status celg_group_set_wrap_mode(celg_grid *grid, celg_group_id id, celg_wra
     const celg_status status = find_group(grid, id, &group);
     if (status == CELG_OK) {
         group->wrap_mode = wrap_mode;
+    }
+    return status;
+}
+
+celg_status celg_group_set_overlap_policy(
+    celg_grid *grid,
+    celg_group_id id,
+    celg_group_overlap_policy policy
+)
+{
+    celg_group_slot *group = NULL;
+    if (!valid_group_policy(policy)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    const celg_status status = find_group(grid, id, &group);
+    if (status == CELG_OK) {
+        group->overlap_policy = policy;
     }
     return status;
 }

@@ -20,6 +20,7 @@ typedef struct celg_group_slot {
     uint64_t order_seq;
     uint64_t tag;
     size_t chunk_count;
+    celg_group_overlap_policy overlap_policy;
 } celg_group_slot;
 
 typedef struct celg_chunk_slot {
@@ -30,7 +31,9 @@ typedef struct celg_chunk_slot {
     bool interactive;
     bool seq_compacted; /* Scratch for celg_internal_next_seq. */
     celg_group_id group;
-    celg_rect_i32 bounds; /* Bounding box of all spans. */
+    celg_layout_mode layout_mode; /* Tells which span rectangle is derived. */
+    int32_t z_order;
+    celg_rect_i32 bounds; /* Bounding box of the cells of all spans. */
     celg_span span;       /* The only span, when span_count == 1. */
     celg_span *spans;     /* Array of span_count spans, or NULL if there is one. */
     size_t span_count;
@@ -46,6 +49,7 @@ struct celg_grid {
     float cell_w;
     float cell_h;
     celg_overlap_policy overlap_policy;
+    celg_group_id modal_group; /* NONE or live. */
     celg_allocator allocator; /* Resolved: functions are never NULL. */
 
     /* Shared by groups and chunks: ungrouped chunks are ordered against
@@ -70,9 +74,13 @@ typedef struct celg_hit_key {
     int32_t layer;
     uint64_t container_seq;
     celg_hit_kind kind;
+    int32_t z_order;
     uint64_t chunk_seq;
     uint32_t chunk_index;
     size_t span_index;
+    /* Not compared: orders chunk_seq and span_index. Equal for all members of a
+       container, and only consulted among those. */
+    celg_overlap_policy inner_policy;
 } celg_hit_key;
 
 /* --- Memory (celg_grid.c) ------------------------------------------------ */
@@ -138,8 +146,19 @@ static inline const celg_span *celg_internal_spans(const celg_chunk_slot *chunk)
     return chunk->spans != NULL ? chunk->spans : &chunk->span;
 }
 
-/* Recomputes the pixel rectangles of all spans. */
-void celg_internal_update_pixel_rects(const celg_grid *grid, celg_chunk_slot *chunk);
+/* Computes the cell bounding box that the chunk would have with the given cell
+   size. CELG_ERR_OUT_OF_BOUNDS if it cannot be represented. */
+celg_status celg_internal_chunk_bounds(
+    const celg_chunk_slot *chunk,
+    float cell_w,
+    float cell_h,
+    celg_rect_i32 *out_bounds
+);
+
+/* Recomputes everything derived from the cell size: the pixel rectangles of
+   CELL_SNAP chunks; the cell rectangles and bounds of PIXEL_CONTINUOUS ones,
+   for which celg_internal_chunk_bounds must succeed. */
+void celg_internal_update_rects(const celg_grid *grid, celg_chunk_slot *chunk);
 
 /* Releases a live chunk slot, including its spans and user data. */
 void celg_internal_release_chunk(celg_grid *grid, uint32_t index);
@@ -153,6 +172,11 @@ celg_status celg_internal_pixels_to_cells(float pixels, float cell_size, int32_t
 static inline bool celg_internal_valid_bounds(celg_rect_i32 bounds)
 {
     return (bounds.w == 0 && bounds.h == 0) || (bounds.w > 0 && bounds.h > 0);
+}
+
+static inline bool celg_internal_valid_layout_mode(celg_layout_mode mode)
+{
+    return mode == CELG_LAYOUT_CELL_SNAP || mode == CELG_LAYOUT_PIXEL_CONTINUOUS;
 }
 
 static inline bool celg_internal_valid_wrap_mode(celg_wrap_mode mode)
@@ -188,7 +212,8 @@ bool celg_internal_clip_to_grid(const celg_grid *grid, celg_rect_i32 rect, celg_
 
 /* --- Hit candidates (celg_hit.c) ----------------------------------------- */
 
-/* Visible, interactive, and not inside a hidden group. */
+/* Visible, interactive, not inside a hidden group and not blocked by the modal
+   group. */
 bool celg_internal_chunk_hittable(const celg_grid *grid, const celg_chunk_slot *chunk);
 
 /* True if the chunk / opaque background at this slot is a hit candidate for an
@@ -206,7 +231,7 @@ bool celg_internal_group_covers(const celg_grid *grid, uint32_t index, int32_t x
 celg_hit_key celg_internal_chunk_key(const celg_grid *grid, uint32_t index);
 celg_hit_key celg_internal_group_key(const celg_grid *grid, uint32_t index);
 
-/* True if a has strictly higher priority than b. */
+/* True if a has strictly higher priority than b. `policy` is that of the grid. */
 bool celg_internal_key_precedes(celg_overlap_policy policy, celg_hit_key a, celg_hit_key b);
 
 /* --- Array getters ------------------------------------------------------- */

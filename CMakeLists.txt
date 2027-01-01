@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(celg VERSION 0.2.0 LANGUAGES C)
+project(celg VERSION 0.3.0 LANGUAGES C)
 
 option(CELG_BUILD_TESTS "Build the C11 tests" ON)
 option(CELG_BUILD_EXAMPLES "Build the C++20 examples" ON)
