@@ -1,6 +1,6 @@
-# celg Phase 1〜2 詳細 API・データ構造仕様書
+# celg Phase 1〜3 詳細 API・データ構造仕様書
 
-本ドキュメントは、描画非依存のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ **`celg`（Cell Grid）** の **Phase 1〜2（v0.2.0）** における詳細 API・データ構造・挙動契約を定義します。
+本ドキュメントは、描画非依存のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ **`celg`（Cell Grid）** の **Phase 1〜3（v0.3.0）** における詳細 API・データ構造・挙動契約を定義します。
 
 設計コンセプト・責務境界については [`architecture.md`](architecture.md) を参照してください。本仕様書と実装に差異が生じた場合は、実際のコード・ビルド・テスト結果を正として同期更新します。
 
@@ -18,7 +18,7 @@
   * セル座標は整数 `int32_t`、ピクセル座標は `float`。
   * 矩形 `(x, y, w, h)` は半開区間 `[x, x + w) × [y, y + h)` を表す。
 * **バージョン定数**:
-  * `CELG_VERSION_MAJOR = 0`, `CELG_VERSION_MINOR = 2`, `CELG_VERSION_PATCH = 0`
+  * `CELG_VERSION_MAJOR = 0`, `CELG_VERSION_MINOR = 3`, `CELG_VERSION_PATCH = 0`
 * **スレッド安全性**:
   * 異なる `celg_grid` インスタンス同士は独立して並列操作可能（グローバル状態を持たないため）。
   * 同一 `celg_grid` インスタンスに対する書き込みは呼び出し側で排他制御すること。読み取り専用 API（`const celg_grid *`）同士の同時呼び出しは安全。
@@ -87,6 +87,11 @@ typedef struct celg_rect_f32 {
     float w;
     float h;
 } celg_rect_f32;
+
+typedef struct celg_vec2_f32 {
+    float x;
+    float y;
+} celg_vec2_f32;
 ```
 
 ### 2.4 カスタムアロケータ（`celg_allocator`）
@@ -116,7 +121,7 @@ typedef struct celg_allocator {
 ```c
 typedef enum celg_layout_mode {
     CELG_LAYOUT_CELL_SNAP = 0,
-    CELG_LAYOUT_PIXEL_CONTINUOUS = 1 /* Phase 3 予約: CELG_ERR_UNSUPPORTED */
+    CELG_LAYOUT_PIXEL_CONTINUOUS = 1 /* Phase 3: ピクセル連続配置＋占有セル逆算 */
 } celg_layout_mode;
 
 typedef enum celg_wrap_mode {
@@ -125,14 +130,21 @@ typedef enum celg_wrap_mode {
 } celg_wrap_mode;
 
 typedef enum celg_line_advance_mode {
-    CELG_LINE_ADVANCE_MAX_HEIGHT = 0, /* デフォルト: 行内最大占有セル高さを自動追跡 */
-    CELG_LINE_ADVANCE_FIXED = 1       /* 常に cursor.line_height 分だけ進める */
+    CELG_LINE_ADVANCE_MAX_HEIGHT = 0,    /* デフォルト: 行内最大高さ（CELL_SNAP: セル、PIXEL_CONTINUOUS: px） */
+    CELG_LINE_ADVANCE_FIXED = 1,         /* 固定行送り（CELL_SNAP: line_height、PIXEL_CONTINUOUS: line_height * cell_h） */
+    CELG_LINE_ADVANCE_CELL_ROW_SNAP = 2  /* PIXEL_CONTINUOUS: 改行後を ceil(y / cell_h) * cell_h へスナップ */
 } celg_line_advance_mode;
 
 typedef enum celg_overlap_policy {
     CELG_OVERLAP_LATER_WINS = 0,  /* デフォルト: 後配置優先 */
     CELG_OVERLAP_EARLIER_WINS = 1 /* 先配置優先 */
 } celg_overlap_policy;
+
+typedef enum celg_group_overlap_policy {
+    CELG_GROUP_OVERLAP_INHERIT = 0,      /* デフォルト: グリッドの overlap_policy を継承 */
+    CELG_GROUP_OVERLAP_LATER_WINS = 1,   /* このグループ内は後配置優先 */
+    CELG_GROUP_OVERLAP_EARLIER_WINS = 2  /* このグループ内は先配置優先 */
+} celg_group_overlap_policy;
 
 typedef enum celg_dir {
     CELG_DIR_N = 0,
@@ -158,13 +170,13 @@ typedef enum celg_nav_scope {
 } celg_nav_scope;
 ```
 
-### 3.1 サイズ計測コールバック予約型（Phase 2/3 用）
+### 3.1 サイズ計測コールバック型
 
 ```c
 typedef struct celg_measure_result {
     float width_px;
     float height_px;
-    float advance_x_px;
+    float advance_x_px; /* CELG_LAYOUT_CELL_SNAP では無視。PIXEL_CONTINUOUS では送り幅（0 時は width_px） */
     size_t elem_count;
 } celg_measure_result;
 
@@ -190,8 +202,9 @@ typedef struct celg_span {
 } celg_span;
 ```
 
-* Phase 2 では 1 チャンクが 1 個以上のスパン（`span_count >= 1`）を保持する。
-* `pixel_rect` は `{ cell_rect.x * cell_w, cell_rect.y * cell_h, cell_rect.w * cell_w, cell_rect.h * cell_h }`。
+* Phase 2〜3 では 1 チャンクが 1 個以上のスパン（`span_count >= 1`）を保持する。
+* `CELG_LAYOUT_CELL_SNAP` では、`pixel_rect` は `{ cell_rect.x * cell_w, cell_rect.y * cell_h, cell_rect.w * cell_w, cell_rect.h * cell_h }`。
+* `CELG_LAYOUT_PIXEL_CONTINUOUS` では、`pixel_rect` は精密なピクセル矩形として保持され、`cell_rect` は `celg_pixel_rect_to_cells` により逆算される。
 * 極端なセル寸法（`FLT_MAX` など）で `cell_rect.w * cell_w` 等の積が `float` の範囲を超える場合、`pixel_rect` の値が `inf` になることがある。
 
 ---
@@ -235,6 +248,8 @@ celg_status celg_grid_resize(
 celg_status celg_grid_get_metrics(const celg_grid *grid, celg_grid_metrics *out_metrics);
 celg_status celg_grid_set_overlap_policy(celg_grid *grid, celg_overlap_policy policy);
 celg_status celg_grid_get_overlap_policy(const celg_grid *grid, celg_overlap_policy *out_policy);
+celg_status celg_grid_set_modal_group(celg_grid *grid, celg_group_id group);
+celg_status celg_grid_get_modal_group(const celg_grid *grid, celg_group_id *out_group);
 ```
 
 ### 4.1 契約・バリデーション
@@ -245,14 +260,18 @@ celg_status celg_grid_get_overlap_policy(const celg_grid *grid, celg_overlap_pol
   * `cols <= 0 || rows <= 0 || !(cell_w > 0.0f) || !(cell_h > 0.0f)` または `cell_w` / `cell_h` が NaN・Inf の場合は `CELG_ERR_INVALID_ARG`。
   * `celg_grid_create` で `overlap_policy` が未定義値、または `allocator` が部分指定の場合も `CELG_ERR_INVALID_ARG`。
   * `celg_grid_create` が失敗した場合、`out_grid != NULL` であれば `*out_grid = NULL` を書き込む。
-  * `celg_grid_resize` は既存グループおよびチャンクを破棄せず、`cell_w` / `cell_h` 変更に応じて全チャンクの全 `celg_span` の `pixel_rect` を再計算する。
+  * `celg_grid_resize` は既存グループおよびチャンクを破棄せず、`CELG_LAYOUT_CELL_SNAP` チャンクは `cell_rect` → `pixel_rect` を再計算し、`CELG_LAYOUT_PIXEL_CONTINUOUS` チャンクは `pixel_rect` → `cell_rect` を再逆算する。再逆算が 1 件でも `int32_t` 範囲を超える場合は、グリッド寸法も既存チャンクも変更せず `CELG_ERR_OUT_OF_BOUNDS` を返す（トランザクション性）。
   * 正の有限値であればセル寸法に上限は設けない。`cols * cell_w` / `rows * cell_h` が `float` の範囲を超える場合（`cell_w = FLT_MAX` など）、`total_width_px` / `total_height_px` が `inf` になることがある。`cell_rect` との積である `pixel_rect` も同様（§3.2）。
 * `celg_grid_destroy(NULL)` および `celg_grid_clear(NULL)` は安全な no-op。
 * `celg_grid_clear`:
-  * 全グループ・全チャンクを破棄し、`user_data` 等の確保済みメモリを解放する。
+  * 全グループ・全チャンクを破棄し、`user_data` 等の確保済みメモリを解放する。モーダルグループ設定も `CELG_GROUP_NONE` へ解除する。
   * スロットの `generation` は**リセットせずインクリメント**し、クリア前に発行された全ハンドルを確実に無効化する。
   * `overlap_policy` やグリッド寸法（`cols`, `rows`, `cell_w`, `cell_h`）は保持する。
 * `celg_grid_set_overlap_policy`: 未定義列挙値は `CELG_ERR_INVALID_ARG`。
+* `celg_grid_set_modal_group` / `celg_grid_get_modal_group`:
+  * `CELG_GROUP_NONE` を渡すとモーダル制限を解除する。非 `NONE` で無効なグループハンドルは `CELG_ERR_INVALID_HANDLE`。
+  * モーダル指定中のグループが `celg_group_destroy` または `celg_grid_clear` で破棄された場合、自動的に `CELG_GROUP_NONE` へ解除する。
+  * モーダルグループ `M` が設定されており `M.visible == true` の間、ヒットテスト（§7）および方向ナビゲーション（§8）は、`M` 自身および `layer > M.layer` のグループ／チャンクのみを対象とする（`M.visible == false` の間はモーダル遮断を行わない）。
 
 ---
 
@@ -267,6 +286,7 @@ typedef struct celg_group_desc {
     celg_layout_mode layout_mode;
     celg_wrap_mode wrap_mode;
     uint64_t tag;
+    celg_group_overlap_policy overlap_policy;
 } celg_group_desc;
 
 typedef struct celg_group_info {
@@ -281,6 +301,7 @@ typedef struct celg_group_info {
     uint64_t order_seq;
     uint64_t tag;
     size_t chunk_count;
+    celg_group_overlap_policy overlap_policy;
 } celg_group_info;
 
 celg_group_desc celg_group_desc_default(void);
@@ -303,7 +324,13 @@ celg_status celg_group_set_bounds(celg_grid *grid, celg_group_id id, celg_rect_i
 celg_status celg_group_set_layer(celg_grid *grid, celg_group_id id, int32_t layer);
 celg_status celg_group_set_visible(celg_grid *grid, celg_group_id id, bool visible);
 celg_status celg_group_set_opaque(celg_grid *grid, celg_group_id id, bool opaque);
+celg_status celg_group_set_layout_mode(celg_grid *grid, celg_group_id id, celg_layout_mode layout_mode);
 celg_status celg_group_set_wrap_mode(celg_grid *grid, celg_group_id id, celg_wrap_mode wrap_mode);
+celg_status celg_group_set_overlap_policy(
+    celg_grid *grid,
+    celg_group_id id,
+    celg_group_overlap_policy policy
+);
 celg_status celg_group_bring_to_front(celg_grid *grid, celg_group_id id);
 
 size_t celg_grid_group_count(const celg_grid *grid);
@@ -318,15 +345,16 @@ celg_status celg_grid_get_groups(
 ### 5.1 契約・バリデーション
 
 * `celg_group_desc_default()`:
-  * `bounds = {0, 0, 0, 0}`（グリッド全体）, `layer = 0`, `visible = true`, `opaque = false`, `layout_mode = CELG_LAYOUT_CELL_SNAP`, `wrap_mode = CELG_WRAP_NONE`, `tag = 0`。
+  * `bounds = {0, 0, 0, 0}`（グリッド全体）, `layer = 0`, `visible = true`, `opaque = false`, `layout_mode = CELG_LAYOUT_CELL_SNAP`, `wrap_mode = CELG_WRAP_NONE`, `tag = 0`, `overlap_policy = CELG_GROUP_OVERLAP_INHERIT`。
 * `bounds` 検証と `effective_bounds`:
   * `bounds.w == 0 && bounds.h == 0` はグリッド全体 `[0, 0, cols, rows)` を意味する（`effective_bounds` には `{0, 0, cols, rows}` を設定する）。
   * `bounds.w < 0 || bounds.h < 0`、または片方のみ `0`（`w == 0 && h > 0` や `w > 0 && h == 0`）は `CELG_ERR_INVALID_ARG`。
   * `bounds.w > 0 && bounds.h > 0` の場合、`effective_bounds` は `bounds` とそのまま一致させる。グリッド外への一部はみ出しは許容する（ヒット判定・ナビゲーションのスコープ矩形はグリッド `[0, 0, cols, rows)` との交差で評価する）。
-* `layout_mode` / `wrap_mode`:
-  * `layout_mode`: `CELG_LAYOUT_CELL_SNAP` のみ対応。予約値 `CELG_LAYOUT_PIXEL_CONTINUOUS` は Phase 3 予約のため `CELG_ERR_UNSUPPORTED`、それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
-  * `wrap_mode`: Phase 2 で `CELG_WRAP_NONE` および `CELG_WRAP_CELL` の双方を受理する。それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
-  * `celg_group_set_wrap_mode`: 有効なグループに対して `CELG_WRAP_NONE` / `CELG_WRAP_CELL` を更新する（未定義値は `CELG_ERR_INVALID_ARG`、無効ハンドルは `CELG_ERR_INVALID_HANDLE`）。
+* `layout_mode` / `wrap_mode` / `overlap_policy`:
+  * `layout_mode`: Phase 3 で `CELG_LAYOUT_CELL_SNAP` および `CELG_LAYOUT_PIXEL_CONTINUOUS` の双方を受理する。それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
+  * `wrap_mode`: Phase 2 以降、`CELG_WRAP_NONE` および `CELG_WRAP_CELL` の双方を受理する。それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
+  * `overlap_policy`: `CELG_GROUP_OVERLAP_INHERIT` / `CELG_GROUP_OVERLAP_LATER_WINS` / `CELG_GROUP_OVERLAP_EARLIER_WINS` を受理する。未定義値は `CELG_ERR_INVALID_ARG`。
+  * `celg_group_set_layout_mode` / `celg_group_set_wrap_mode` / `celg_group_set_overlap_policy`: 無効ハンドルは `CELG_ERR_INVALID_HANDLE`、未定義列挙値は `CELG_ERR_INVALID_ARG`。`layout_mode` / `wrap_mode` 変更は以降に `celg_cursor_init_in_group` で初期化するカーソルに反映され、配置済みチャンクは変更しない。`overlap_policy` 変更は以降のヒットテスト・遮蔽・ナビゲーションに即時反映される。
 * `celg_group_create`:
   * 単調増加シーケンス `order_seq` を発番する。`out_id == NULL` を許容する（ID を保持しない配置を許可）。失敗時、`out_id != NULL` なら `CELG_GROUP_NONE` を書き込む。
 * スロット数の上限:
@@ -335,7 +363,7 @@ celg_status celg_grid_get_groups(
   * `order_seq` はグループとチャンクで共有する。`UINT64_MAX` を発番し終えた場合、次の発番（作成・前面化）の直前に、生存中の全グループ・全チャンクの `order_seq` を相対順を保ったまま `1..N` に再採番する（追加のメモリ確保は行わず、失敗しない）。
   * 再採番をまたいで、以前に取得した `order_seq` の値を現在の値と比較してはならない。
 * `celg_group_destroy`:
-  * 所属する全チャンクも破棄し、グループおよび各チャンクスロットの `generation` をインクリメントする。
+  * 所属する全チャンクも破棄し、グループおよび各チャンクスロットの `generation` をインクリメントする。モーダルグループ指定中であれば自動的に `CELG_GROUP_NONE` へ解除する。
   * 無効ハンドル時は `CELG_ERR_INVALID_HANDLE`。
 * `celg_group_clear_chunks`:
   * グループ自体は維持し、所属する全チャンクのみ破棄（各チャンクの `generation` をインクリメント）する。
@@ -364,6 +392,7 @@ typedef struct celg_chunk_desc {
     const void *user_data;
     size_t user_data_size;
     uint64_t tag;
+    int32_t z_order;
 } celg_chunk_desc;
 
 typedef struct celg_chunk_info {
@@ -377,6 +406,8 @@ typedef struct celg_chunk_info {
     bool interactive;
     uint64_t order_seq;
     uint64_t tag;
+    int32_t z_order;
+    celg_layout_mode layout_mode;
 } celg_chunk_info;
 
 celg_chunk_desc celg_chunk_desc_default(void);
@@ -394,6 +425,24 @@ celg_status celg_chunk_create_from_pixels(
     celg_chunk_id *out_id
 );
 celg_status celg_chunk_create_spans(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    const celg_span *spans,
+    size_t span_count,
+    celg_chunk_id *out_id
+);
+celg_status celg_pixel_rect_to_cells(
+    const celg_grid *grid,
+    celg_rect_f32 pixel_rect,
+    celg_rect_i32 *out_cell_rect
+);
+celg_status celg_chunk_create_pixel_rect(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    celg_rect_f32 pixel_rect,
+    celg_chunk_id *out_id
+);
+celg_status celg_chunk_create_pixel_spans(
     celg_grid *grid,
     const celg_chunk_desc *desc,
     const celg_span *spans,
@@ -438,6 +487,12 @@ celg_status celg_chunk_set_cell_rect(
     celg_chunk_id id,
     celg_rect_i32 cell_rect
 );
+celg_status celg_chunk_set_pixel_rect(
+    celg_grid *grid,
+    celg_chunk_id id,
+    celg_rect_f32 pixel_rect
+);
+celg_status celg_chunk_set_z_order(celg_grid *grid, celg_chunk_id id, int32_t z_order);
 celg_status celg_chunk_set_visible(celg_grid *grid, celg_chunk_id id, bool visible);
 celg_status celg_chunk_set_interactive(celg_grid *grid, celg_chunk_id id, bool interactive);
 celg_status celg_chunk_bring_to_front(celg_grid *grid, celg_chunk_id id);
@@ -462,7 +517,7 @@ celg_status celg_group_get_chunks(
 ### 6.1 契約・バリデーション
 
 * `celg_chunk_desc_default()`:
-  * `group = CELG_GROUP_NONE`, `cell_rect = {0, 0, 1, 1}`, `elem_offset = 0`, `elem_length = 0`, `visible = true`, `interactive = true`, `user_data = NULL`, `user_data_size = 0`, `tag = 0`。
+  * `group = CELG_GROUP_NONE`, `cell_rect = {0, 0, 1, 1}`, `elem_offset = 0`, `elem_length = 0`, `visible = true`, `interactive = true`, `user_data = NULL`, `user_data_size = 0`, `tag = 0`, `z_order = 0`。
 * `desc->group`:
   * `celg_group_id_is_none(desc->group)` でない場合、有効なグループハンドルでなければ `CELG_ERR_INVALID_HANDLE`。
 * `desc->cell_rect` および `celg_chunk_set_cell_rect`:
@@ -489,8 +544,21 @@ celg_status celg_group_get_chunks(
   * `celg_chunk_info.span_count` は実スパン数（`>= 1`）、`celg_chunk_info.cell_rect` は全スパンの外接セル矩形（`int64_t` で計算し、外接幅または高さが `INT32_MAX` を超える場合は `CELG_ERR_OUT_OF_BOUNDS` として作成を拒否する）。`celg_chunk_info.pixel_rect` は外接 `cell_rect` から算出する。
   * 単一スパン（`span_count == 1`）はチャンクスロット内にインライン保持して追加確保を行わず、`span_count > 1` の場合のみグリッドのアロケータで動的確保する。
   * `span_count * sizeof(celg_span)` が `size_t` をオーバーフローする場合は、配列を読み取らず `CELG_ERR_OUT_OF_MEMORY` を返す。
+* `celg_pixel_rect_to_cells`:
+  * `grid == NULL || out_cell_rect == NULL`、または `pixel_rect` のいずれかが NaN・Inf、または `pixel_rect.w < 0.0f || pixel_rect.h < 0.0f` は `CELG_ERR_INVALID_ARG`。
+  * `double` 精度で `x0 = floor(px.x / cell_w)` を算出し、`px.w == 0.0f` なら `x1 = x0 + 1.0`、そうでなければ `x1 = ceil((px.x + px.w) / cell_w)` とし、カバレッジガード（`x1 * cell_w < px.x + px.w` なら `x1 += 1.0`）を適用する（Y 軸も同様）。
+  * `x0`, `y0`, `x1 - x0`, `y1 - y0` のいずれかが `int32_t` 範囲外または幅・高さが `INT32_MAX` を超える場合は `CELG_ERR_OUT_OF_BOUNDS`。
+* `celg_chunk_create_pixel_rect` / `celg_chunk_create_pixel_spans`:
+  * `layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS` のチャンクを作成する。`desc->cell_rect` は無視する。
+  * 各スパンの `pixel_rect` を検証（NaN・Inf 不可、`w >= 0 && h >= 0`）し、`celg_pixel_rect_to_cells` で `cell_rect` を逆算する。
+  * `celg_chunk_info.pixel_rect` は全スパンの `pixel_rect` の外接矩形、`celg_chunk_info.cell_rect` は全スパンの `cell_rect` の外接矩形（外接幅/高さが `INT32_MAX` 超なら `CELG_ERR_OUT_OF_BOUNDS`）。
+  * `out_id == NULL` 許容。`span_count == 1` はインライン保持、`span_count * sizeof(celg_span)` オーバーフローは `CELG_ERR_OUT_OF_MEMORY`。確保順序（`user_data` → スパン配列 → スロット拡張）と失敗時ロールバックは `celg_chunk_create_spans` と同じ。
 * `celg_chunk_set_cell_rect`:
-  * 複数スパンを持つチャンクに対しても使用可能とし、先頭スパンの `elem_offset` / `elem_length` を維持した単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。
+  * 複数スパンを持つチャンクに対しても使用可能とし、先頭スパンの `elem_offset` / `elem_length` を維持した `CELG_LAYOUT_CELL_SNAP` の単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。
+* `celg_chunk_set_pixel_rect`:
+  * `pixel_rect` を検証・逆算し、先頭スパンの `elem_offset` / `elem_length` を維持した `CELG_LAYOUT_PIXEL_CONTINUOUS` の単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。
+* `celg_chunk_set_z_order`:
+  * 同一明示グループ内でのローカル優先度 `z_order` を更新する（大きいほど優先）。無効ハンドルは `CELG_ERR_INVALID_HANDLE`。
 * `celg_chunk_create` / `celg_chunk_create_from_pixels` 失敗時:
   * `out_id == NULL` を許容する（`celg_cursor_put_cells` のみ `out_id` 必須）。失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
 * `celg_group_chunk_count`:
@@ -514,6 +582,13 @@ typedef struct celg_cursor {
     celg_rect_i32 bounds;
     celg_wrap_mode wrap_mode;
     celg_line_advance_mode advance_mode;
+    celg_layout_mode layout_mode;
+    celg_vec2_f32 origin_px;
+    celg_vec2_f32 pos_px;
+    float current_line_height_px;
+    celg_rect_f32 bounds_px;
+    float cell_w;
+    float cell_h;
 } celg_cursor;
 
 celg_status celg_cursor_init(
@@ -528,7 +603,17 @@ celg_status celg_cursor_init_in_group(
     int32_t line_height,
     celg_cursor *out_cursor
 );
+celg_status celg_cursor_init_pixels(
+    const celg_grid *grid,
+    celg_vec2_f32 origin_px,
+    celg_rect_f32 bounds_px,
+    int32_t line_height,
+    celg_wrap_mode wrap_mode,
+    celg_cursor *out_cursor
+);
 celg_status celg_cursor_set_bounds(celg_cursor *cursor, celg_rect_i32 bounds);
+celg_status celg_cursor_set_bounds_px(celg_cursor *cursor, celg_rect_f32 bounds_px);
+celg_status celg_cursor_set_layout_mode(celg_cursor *cursor, celg_layout_mode layout_mode);
 celg_status celg_cursor_set_wrap_mode(celg_cursor *cursor, celg_wrap_mode wrap_mode);
 celg_status celg_cursor_set_line_advance_mode(
     celg_cursor *cursor,
@@ -555,20 +640,23 @@ celg_status celg_cursor_put_measured(
 
 * `celg_cursor_init`:
   * `cursor == NULL` または `line_height <= 0` は `CELG_ERR_INVALID_ARG`。
-  * `origin = pos = {origin_x, origin_y}`, `line_height = line_height`, `current_line_height = 0`, `bounds = {0, 0, 0, 0}`（無制限）, `wrap_mode = CELG_WRAP_NONE`, `advance_mode = CELG_LINE_ADVANCE_MAX_HEIGHT`。
+  * `origin = pos = {origin_x, origin_y}`, `line_height = line_height`, `current_line_height = 0`, `bounds = {0, 0, 0, 0}`（無制限）, `wrap_mode = CELG_WRAP_NONE`, `advance_mode = CELG_LINE_ADVANCE_MAX_HEIGHT`, `layout_mode = CELG_LAYOUT_CELL_SNAP`, `origin_px = pos_px = {0.0f, 0.0f}`, `current_line_height_px = 0.0f`, `bounds_px = {0.0f, 0.0f, 0.0f, 0.0f}`, `cell_w = cell_h = 0.0f`。
 * `celg_cursor_init_in_group`:
   * `grid == NULL || out_cursor == NULL` または `line_height <= 0` は `CELG_ERR_INVALID_ARG`。
-  * `celg_group_id_is_none(group)` の場合はグリッド全体 `[0, 0, cols, rows)` と `CELG_WRAP_NONE` で初期化する。
-  * 非 `NONE` で無効な `group` の場合は `CELG_ERR_INVALID_HANDLE`。有効な場合はそのグループの `effective_bounds` と `wrap_mode`（`origin = pos = {effective_bounds.x, effective_bounds.y}`）で初期化する。`advance_mode = CELG_LINE_ADVANCE_MAX_HEIGHT`。
-* `celg_cursor_set_bounds`:
-  * `bounds.w == 0 && bounds.h == 0` は無制限扱い。`bounds.w < 0 || bounds.h < 0` または片方のみ `0` は `CELG_ERR_INVALID_ARG`。
-* `celg_cursor_set_wrap_mode` / `celg_cursor_set_line_advance_mode`:
+  * `celg_group_id_is_none(group)` の場合はグリッド全体 `[0, 0, cols, rows)`、`CELG_LAYOUT_CELL_SNAP`、`CELG_WRAP_NONE` で初期化する。
+  * 非 `NONE` で無効な `group` の場合は `CELG_ERR_INVALID_HANDLE`。有効な場合はそのグループの `effective_bounds`、`layout_mode`、`wrap_mode`（`origin = pos = {effective_bounds.x, effective_bounds.y}`）で初期化する。
+  * いずれの場合も `cell_w = grid->cell_w`, `cell_h = grid->cell_h`, `origin_px = pos_px = {bounds.x * cell_w, bounds.y * cell_h}`, `bounds_px = {0}`（`bounds` から算出）、`advance_mode = CELG_LINE_ADVANCE_MAX_HEIGHT`。
+* `celg_cursor_init_pixels`:
+  * `grid == NULL || out_cursor == NULL || line_height <= 0`、`origin_px` / `bounds_px` が NaN・Inf、または `bounds_px.w < 0 || bounds_px.h < 0`、または片方のみ `0`、未定義 `wrap_mode` は `CELG_ERR_INVALID_ARG`。
+  * `layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS` で初期化し、`bounds_px.w == 0 && bounds_px.h == 0` は無制限扱いとする。`origin` / `pos` は `floor(origin_px / cell)` に同期する（`int32_t` 範囲外なら `CELG_ERR_OUT_OF_BOUNDS`）。
+* `celg_cursor_set_bounds` / `celg_cursor_set_bounds_px`:
+  * `w == 0 && h == 0` は無制限扱い。負値または片方のみ `0`、NaN・Inf（`bounds_px`）は `CELG_ERR_INVALID_ARG`。
+* `celg_cursor_set_layout_mode` / `celg_cursor_set_wrap_mode` / `celg_cursor_set_line_advance_mode`:
   * `cursor == NULL` または未定義列挙値は `CELG_ERR_INVALID_ARG`。
 * `celg_cursor_newline`:
   * `cursor == NULL` は `CELG_ERR_INVALID_ARG`。
-  * `advance_mode == CELG_LINE_ADVANCE_MAX_HEIGHT` のとき `step = max(cursor->line_height, cursor->current_line_height)`、`CELG_LINE_ADVANCE_FIXED` のとき `step = cursor->line_height`。
-  * `pos.y + step` が `int32_t` 範囲を超える場合は状態を変更せず `CELG_ERR_OUT_OF_BOUNDS`。
-  * 成功時 `pos.x = origin.x; pos.y += step; current_line_height = 0;`。
+  * `layout_mode == CELG_LAYOUT_CELL_SNAP` の場合: `advance_mode == CELG_LINE_ADVANCE_FIXED` なら `step = cursor->line_height`、それ以外（`MAX_HEIGHT` / `CELL_ROW_SNAP`）なら `step = max(cursor->line_height, cursor->current_line_height)`。`pos.y + step` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos.x = origin.x; pos.y += step; current_line_height = 0;`。
+  * `layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS` の場合: `cell_w` / `cell_h` が正の有限値でなければ `CELG_ERR_INVALID_ARG`。`min_h = (double)line_height * (double)cell_h` に対し、`FIXED` なら `next_y = pos_px.y + min_h`、`MAX_HEIGHT` なら `next_y = pos_px.y + max(min_h, (double)current_line_height_px)`、`CELL_ROW_SNAP` なら `next_y = ceil((pos_px.y + max(min_h, (double)current_line_height_px)) / (double)cell_h) * (double)cell_h`。非有限または `floor(next_y / cell_h)` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos_px = {origin_px.x, (float)next_y}; current_line_height_px = 0.0f;`、`pos` を `floor(pos_px / cell)` へ同期する。
 * `celg_cursor_put_cells`:
   * `grid == NULL || cursor == NULL || desc == NULL || out_id == NULL` または `cell_w <= 0 || cell_h <= 0`、不正な `cursor` 設定（`wrap_mode` / `advance_mode` / `bounds`）は `CELG_ERR_INVALID_ARG`。
   * `wrap_mode == CELG_WRAP_CELL` のとき、実効折り返し領域（`cursor->bounds`、無制限なら所属グループ `effective_bounds`、未所属ならグリッド全体 `[0, 0, cols, rows)`）に対して `region_right = (int64_t)region.x + region.w` を求め、`pos.x >= region_right` または（行途中 `pos.x > origin.x` で `(int64_t)pos.x + cell_w > region_right`）なら仮想改行してから配置する（行頭で `cell_w > region.w` の場合は分割不可要素としてそのまま配置）。
@@ -588,6 +676,14 @@ celg_status celg_cursor_put_measured(
     * `double` 精度切り上げ（§6.1 カバレッジ保護付き）で `(cells_w, cells_h)` を算出する。`CELG_WRAP_CELL` かつ `cells_w > rem_cols` の場合、`mr.width_px <= available_width_px` なら `available_width_px` の `float` 丸めによる 1 セル超過を防ぐため `cells_w = rem_cols` にクランプする（それ以外で、行途中なら配置せず自動改行して再計測、行頭ならそのまま配置許容）。
     * `Span`（`cell_rect = {sim.pos.x, sim.pos.y, cells_w, cells_h}`, `elem_offset = cur_off`, `elem_length = mr.elem_count`）を追加し、`sim.pos.x += cells_w`、`sim.current_line_height = max(sim.current_line_height, cells_h)`、`cur_off += mr.elem_count`、`rem -= mr.elem_count` と進める。
     * `CELG_WRAP_CELL` かつ `rem > 0` の場合は現在行分が完了したため、自動改行してから次行先頭で残り要素を継続計測する。
+  * `layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS` の場合:
+    * `cell_w` / `cell_h` は `grid->cell_w` / `grid->cell_h` を使用し（`sim.cell_w` / `sim.cell_h` へ同期）、実効折り返し領域は `cursor->bounds_px`（無制限なら `cursor->bounds`、さらに無制限なら所属グループ `effective_bounds` またはグリッド全体に `(cell_w, cell_h)` を乗じた矩形）を用いる。
+    * `CELG_WRAP_CELL` 時は `rem_px = region_right_px - sim.pos_px.x` を算出し、`rem_px <= 0.0` なら（`origin_px.x >= region_right_px` なら `CELG_ERR_OUT_OF_BOUNDS`）自動改行して再評価。`available_width_px = min(rem_px, (double)FLT_MAX)` を渡す。
+    * `!isfinite(mr.advance_x_px) || mr.advance_x_px < 0.0f` は `CELG_ERR_INVALID_ARG`。送り幅 `adv_px = mr.advance_x_px > 0.0f ? mr.advance_x_px : mr.width_px`。
+    * `mr.elem_count == 0` の処理は `CELL_SNAP` と同様（行途中 `sim.pos_px.x > sim.origin_px.x` なら自動改行して再計測、行頭なら `CELG_ERR_OUT_OF_BOUNDS`）。
+    * `CELG_WRAP_CELL` で行途中かつ `max(mr.width_px, adv_px) > rem_px`（ただし `mr.width_px <= available_width_px` の丸め許容を除く）なら配置せず自動改行して再計測。
+    * `Span`（`pixel_rect = {sim.pos_px.x, sim.pos_px.y, mr.width_px, mr.height_px}`, `elem_offset = cur_off`, `elem_length = mr.elem_count`）を追加し、`sim.pos_px.x += adv_px`、`sim.current_line_height_px = max(sim.current_line_height_px, mr.height_px)`、`cur_off += mr.elem_count`、`rem -= mr.elem_count` と進める。
+    * 最終コミットは `celg_chunk_create_pixel_spans` で行う（単一スパン時の一時ヒープ確保 0 回および失敗時の完全ロールバックを保証）。
 
 ---
 
@@ -630,6 +726,14 @@ celg_status celg_hit_test_cell_all(
     size_t capacity,
     size_t *out_total
 );
+celg_status celg_hit_test_pixel_all(
+    const celg_grid *grid,
+    float px,
+    float py,
+    celg_hit_result *out_hits,
+    size_t capacity,
+    size_t *out_total
+);
 ```
 
 ### 7.1 座標変換・対象外判定
@@ -644,18 +748,21 @@ celg_status celg_hit_test_cell_all(
   * `grid == NULL || out_result == NULL` → `CELG_ERR_INVALID_ARG`。
   * `(cell_x, cell_y)` がグリッド外（`< 0` または `>= cols` / `>= rows`）の場合、`out_result->kind = CELG_HIT_NONE`、`cell = {cell_x, cell_y}`、他はゼロ／`NONE` で `CELG_OK` を返す。
   * グリッド内でヒット対象が存在しない場合、`out_result->kind = CELG_HIT_EMPTY_CELL`、`cell = {cell_x, cell_y}`、他はゼロ／`NONE` で `CELG_OK` を返す。
-* `celg_hit_test_pixel`:
-  * `grid == NULL || out_result == NULL` → `CELG_ERR_INVALID_ARG`。
-  * `celg_pixel_to_cell` が `CELG_ERR_OUT_OF_BOUNDS` を返した場合は、`out_result->kind = CELG_HIT_NONE`（`cell = {0, 0}`）で `CELG_OK` を返す。
-  * それ以外は該当セルに対して `celg_hit_test_cell` と同じ結果を返す。
+  * 逆算済みの `cell_rect` を用いて判定する（`PIXEL_CONTINUOUS` チャンクも逆算セル範囲でヒットする）。
+* `celg_hit_test_pixel` / `celg_hit_test_pixel_all`:
+  * `grid == NULL || out_result == NULL`（`pixel_all` は `out_hits == NULL && capacity > 0`）→ `CELG_ERR_INVALID_ARG`。
+  * `celg_pixel_to_cell` が `CELG_ERR_OUT_OF_BOUNDS` を返した場合は、グリッド外として `CELG_HIT_NONE`（`cell = {0, 0}`）または `*out_total = 0` で `CELG_OK` を返す。
+  * `CELG_LAYOUT_PIXEL_CONTINUOUS` スパンについては `double` 精度の半開区間 `[pixel_rect.x, pixel_rect.x + pixel_rect.w) × [pixel_rect.y, pixel_rect.y + pixel_rect.h)` で精密包含判定を行う（`w == 0.0f || h == 0.0f` のスパンはピクセルヒットしない）。
+  * `CELG_LAYOUT_CELL_SNAP` スパンおよび不透明グループ背景は従来どおり該当セル包含で判定する。
 * 対象除外ルール:
   * 非表示グループ（`group.visible == false`）のチャンクおよび不透明背景はヒット対象外。
   * 非表示チャンク（`chunk.visible == false`）および非対話チャンク（`chunk.interactive == false`）はヒット対象外。
+  * 可視のモーダルグループ `M` が設定されている場合、`M` 自身および `layer > M.layer` に属するグループ／チャンク以外はヒット対象外（§4.1）。
   * `opaque == true` かつ `visible == true` のグループについて、`(cell_x, cell_y)` がそのグループの `effective_bounds` 内であれば、チャンクがそのセルに存在しなくても `CELG_HIT_GROUP_BACKGROUND` の候補となる。
 
-### 7.2 決定論的優先度比較ルール（降順で最上位が勝つ）
+### 7.2 決定論的優先度比較ルール（厳密全順序・降順で最上位が勝つ）
 
-同じセル `(cell_x, cell_y)` 上に複数候補が重なる場合、以下の順序で比較する。
+同じセル `(cell_x, cell_y)` またはピクセル `(px, py)` 上に複数候補が重なる場合、以下の順序で比較する。
 
 1. **所属グループの `layer`**: 値が大きいほど優先（`CELG_GROUP_NONE` 所属チャンクは `layer = 0`）。
 2. **コンテナ順序キー（`container_seq`）**:
@@ -664,13 +771,14 @@ celg_status celg_hit_test_cell_all(
    * グリッドの `overlap_policy` が `CELG_OVERLAP_LATER_WINS` なら `container_seq` が**大きい**方を優先、`CELG_OVERLAP_EARLIER_WINS` なら**小さい**方を優先する。
    * これにより、同 `layer` 上で前面グループの不透明余白が背面グループのチャンクへの貫通を確実に遮断できる。
 3. **同一明示グループ内の種別**: `CELG_HIT_CHUNK` を `CELG_HIT_GROUP_BACKGROUND` より優先する。
-4. **同一明示グループ内のチャンク同士**: `chunk.order_seq` を `overlap_policy`（`LATER_WINS` は大きい方が優先、`EARLIER_WINS` は小さい方が優先）で比較する。
-5. **同一チャンク内の複数スパン同士**: `span_index` を `overlap_policy`（`LATER_WINS` は大きい方が優先、`EARLIER_WINS` は小さい方が優先）で比較する。
-6. **最終タイブレーク**: 候補の `chunk.index`（不透明背景は `0`）の降順。
+4. **同一明示グループ内のチャンクの `z_order`**: 値が大きいほど優先（デフォルト `0`）。
+5. **同一明示グループ内のチャンク同士の `chunk.order_seq`**: グループの実効 `overlap_policy`（`CELG_GROUP_OVERLAP_INHERIT` ならグリッドの `overlap_policy`、それ以外はグループの指定値）に従って比較する（`LATER_WINS` は大きい方が優先、`EARLIER_WINS` は小さい方が優先）。
+6. **同一チャンク内の複数スパン同士**: `span_index` をグループの実効 `overlap_policy` に従って比較する（`LATER_WINS` は大きい方が優先、`EARLIER_WINS` は小さい方が優先）。
+7. **最終タイブレーク**: 候補の `chunk.index`（不透明背景は `0`）の降順。
 
-* 複数スパンを持つチャンクでは、全 `Span` を個別にヒット判定し、命中した `Span` の `span_index`、`elem_offset`、`elem_length` を `celg_hit_result` に格納する（`celg_hit_test_cell_all` でも該当する全 `Span` を優先度降順で返す）。
+* 複数スパンを持つチャンクでは、全 `Span` を個別にヒット判定し、命中した `Span` の `span_index`、`elem_offset`、`elem_length` を `celg_hit_result` に格納する（`celg_hit_test_cell_all` / `celg_hit_test_pixel_all` でも該当する全 `Span` を優先度降順で返す）。
 
-### 7.3 `celg_hit_test_cell_all`
+### 7.3 `celg_hit_test_cell_all` / `celg_hit_test_pixel_all`
 
 * `grid == NULL` または `out_hits == NULL && capacity > 0` → `CELG_ERR_INVALID_ARG`。
 * グリッド外の場合、`out_total != NULL` なら `0` を書き込んで `CELG_OK`。
@@ -771,7 +879,7 @@ celg_status celg_nav_move_from_cell(
 * 候補チャンク条件:
   1. 除外チャンク自身でないこと。
   2. `chunk.visible == true && chunk.interactive == true`。
-  3. 明示グループに所属している場合、`group.visible == true`。
+  3. 明示グループに所属している場合、`group.visible == true`。また、可視のモーダルグループ `M` が設定されている場合、`M` 自身または `layer > M.layer` のグループに属していること（`CELG_GROUP_NONE` 所属チャンクも `layer = 0` として `0 > M.layer` のときのみ対象）。
   4. `scope == CELG_NAV_SCOPE_GROUP` で対象グループが非 `NONE` の場合、そのグループに所属していること。
   5. `options->filter != NULL` の場合、`options->filter(grid, candidate_id, options->filter_ctx) == true`（`filter` は副作用のない純粋な判定関数を前提とし、呼び出し順序および回数は未規定とする。暫定最良候補を上回り得る候補にのみ呼ばれる場合がある）。
   6. `options->respect_occlusion == true` の場合、候補の**全 `Span` のうち少なくとも 1 つの `Span`**について、その `cell_rect` とグリッド `[0, 0, cols, rows)` の交差領域内に「`celg_hit_test_cell` が `CELG_HIT_CHUNK` かつその候補チャンク自身を返すセル」が少なくとも 1 セル存在すること（遮蔽者側の複数 `Span` チャンクも各 `Span` 単位で正確に遮蔽判定する）。
@@ -801,11 +909,8 @@ celg_status celg_nav_move_from_cell(
 
 ---
 
-## 9. Phase 3 拡張方針
+## 9. ロードマップ達成状況
 
-Phase 1〜2 で公開ヘッダに組み込まれた受け皿を活用し、後方互換を保ったまま以下を拡張する。
-
-* **Phase 2（実装対象・本仕様 v0.2.0）**:
-  * `CELG_WRAP_CELL`、`celg_measure_fn`、`celg_cursor_put_measured`、`celg_chunk_create_spans`、`celg_line_advance_mode`、複数 `Span` のヒットテスト・遮蔽・方向ナビゲーション対応。
-* **Phase 3（ピクセル連続配置・重なり高度化）**:
-  * `CELG_LAYOUT_PIXEL_CONTINUOUS` を有効化し、サブセル・ピクセル連続配置からの占有セル逆算と `pixel_rect` 精度のヒット判定を追加する。
+* **Phase 1（v0.1.0・実装済み）**: 固定幅セルグリッド、チャンク＆値コピー `user_data`、不透明グループ遮断、ヒットテスト、8 方向ナビゲーション、C++20 ローグライクサンプル。
+* **Phase 2（v0.2.0・実装済み）**: `CELG_WRAP_CELL`、`celg_measure_fn`、`celg_cursor_put_measured`、`celg_chunk_create_spans`、`celg_line_advance_mode`、複数 `Span` ヒット／遮蔽／方向ナビゲーション対応。
+* **Phase 3（v0.3.0・実装対象）**: `CELG_LAYOUT_PIXEL_CONTINUOUS`、`CELG_LINE_ADVANCE_CELL_ROW_SNAP`、`celg_pixel_rect_to_cells`、`celg_chunk_create_pixel_rect` / `_pixel_spans`、`celg_cursor_init_pixels`、`celg_hit_test_pixel` 精密判定＆`celg_hit_test_pixel_all`、グループ別 `overlap_policy`・チャンク `z_order`・モーダルグループ制御、レトロコンソール風マルチウィンドウ UI サンプル（`examples/console_ui/`）。
