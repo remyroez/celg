@@ -26,6 +26,9 @@ bool Fonts::load(const std::string &cli_path)
     }
     const std::vector<std::string> candidates{
         cli_path,
+#ifdef __EMSCRIPTEN__
+        "/fonts/DejaVuSans.ttf", // Preloaded into the virtual file system.
+#endif
         env("CELG_PROPORTIONAL_FONT"),
         env("CELG_FONT_PATH"),
         sibling,

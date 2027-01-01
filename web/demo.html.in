@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@CELG_WEB_TITLE@ · celg Demos</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="demo">
+<header class="bar">
+  <a href="../">← celg Demos</a>
+  <nav>
+    <a href="@CELG_WEB_SIBLING_HREF@">@CELG_WEB_SIBLING_NAME@ demo →</a>
+    <a href="https://github.com/remyroez/celg">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>@CELG_WEB_TITLE@</h1>
+  <p class="subtitle">@CELG_WEB_SUBTITLE@</p>
+  <div class="screen" style="--w: @CELG_WEB_WIDTH@; --h: @CELG_WEB_HEIGHT@">
+    <canvas id="canvas" width="@CELG_WEB_WIDTH@" height="@CELG_WEB_HEIGHT@" tabindex="0"
+            oncontextmenu="event.preventDefault()"></canvas>
+    <div id="loading" class="loading" role="status">Loading…</div>
+  </div>
+  <p class="hint">Click the screen to give it keyboard focus.</p>
+  <section class="panel">
+    <h2>Controls</h2>
+    <dl class="keys">@CELG_WEB_CONTROLS@
+    </dl>
+  </section>
+</main>
+<script>
+  (() => {
+    const canvas = document.getElementById('canvas');
+    const loading = document.getElementById('loading');
+    const focus = () => canvas.focus({ preventScroll: true });
+    const show = (text) => {
+      loading.textContent = text;
+      loading.hidden = !text;
+    };
+    canvas.addEventListener('pointerdown', focus);
+    canvas.addEventListener('keydown', (event) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+        event.preventDefault();
+      }
+    });
+    canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      show('Graphics context lost. Please reload the page.');
+    });
+    window.Module = {
+      canvas,
+      setStatus: show,
+      onRuntimeInitialized: () => {
+        show('');
+        focus();
+      },
+      onAbort: () => show('The demo crashed. See the browser console, then reload.'),
+    };
+  })();
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

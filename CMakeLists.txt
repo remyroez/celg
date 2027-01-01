@@ -17,7 +17,10 @@ endif()
 
 function(celg_configure_target target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 $<$<BOOL:${CELG_WARNINGS_AS_ERRORS}>:/WX>)
+        # C4056/C4756: UCRT <math.h> defines INFINITY/NAN via a constant overflow,
+        # which trips /std:c11 /W4 /WX.
+        target_compile_options(${target} PRIVATE /W4 /wd4056 /wd4756
+            $<$<BOOL:${CELG_WARNINGS_AS_ERRORS}>:/WX>)
     else()
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -Wpedantic -Wshadow -Wconversion
@@ -87,6 +90,9 @@ if(CELG_BUILD_TESTS)
 endif()
 
 if(CELG_BUILD_EXAMPLES)
+    if(EMSCRIPTEN)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmscriptenDeps.cmake")
+    endif()
     add_subdirectory(examples/roguelike)
     add_subdirectory(examples/console_ui)
 endif()
