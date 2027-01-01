@@ -1,6 +1,7 @@
 // Turn-based game rules. Knows nothing about rendering or celg.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +25,7 @@ struct Pos {
 
 enum class Tile : std::uint8_t { Wall, Floor, Stairs };
 enum class ItemKind : std::uint8_t { Potion, Gold, Weapon, Armor };
-enum class EnemyKind : std::uint8_t { Goblin, Orc };
+enum class EnemyKind : std::uint8_t { Goblin, Orc, Ogre };
 enum class Status : std::uint8_t { Playing, Dead, Won };
 
 struct Item {
@@ -43,6 +44,16 @@ struct Enemy {
     int hp = 0;
     int atk = 0;
     int def = 0;
+
+    // Enemies occupy a square with `pos` as its top left cell.
+    [[nodiscard]] int size() const { return kind == EnemyKind::Ogre ? 2 : 1; }
+    // The occupied cell closest to `p`.
+    [[nodiscard]] Pos nearest(Pos p) const
+    {
+        return {std::clamp(p.x, pos.x, pos.x + size() - 1),
+                std::clamp(p.y, pos.y, pos.y + size() - 1)};
+    }
+    [[nodiscard]] bool covers(Pos p) const { return nearest(p) == p; }
 };
 
 // Portable deterministic generator (splitmix64).
@@ -91,6 +102,9 @@ public:
 
 private:
     void generate_floor();
+    void spawn_ogre(const std::vector<std::array<int, 4>> &rooms);
+    // Whether `enemy` could stand with its top left cell at `at`.
+    [[nodiscard]] bool fits(const Enemy &enemy, Pos at) const;
     void pick_up();
     void end_turn();
 
