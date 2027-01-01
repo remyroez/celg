@@ -199,19 +199,29 @@ celg_status celg_cursor_put_cells(
 
 /* --- Measured placement ---------------------------------------------------- */
 
+/* The first span is held inline, so a single span needs no allocation. */
 typedef struct span_list {
-    celg_span *items;
+    celg_span first;
+    celg_span *items; /* NULL while count <= 1 */
     uint32_t count;
     uint32_t capacity;
 } span_list;
 
 static celg_status append_span(const celg_grid *grid, span_list *list, celg_span span)
 {
-    if (list->count == list->capacity) {
+    if (list->count == 0u) {
+        list->first = span;
+        list->count = 1u;
+        return CELG_OK;
+    }
+    if (list->items == NULL || list->count == list->capacity) {
         celg_span *grown = celg_internal_grow(
             &grid->allocator, list->items, &list->capacity, sizeof *list->items);
         if (grown == NULL) {
             return CELG_ERR_OUT_OF_MEMORY;
+        }
+        if (list->items == NULL) {
+            grown[0] = list->first;
         }
         list->items = grown;
     }
@@ -245,6 +255,7 @@ static celg_status layout_spans(
     while (status == CELG_OK && remaining > 0u) {
         int64_t free_cols = 0;
         float available = INFINITY;
+        double exact_width = 0.0;
         if (wrap) {
             if (cursor->pos.x >= right) {
                 if (cursor->origin.x >= right) {
@@ -254,8 +265,8 @@ static celg_status layout_spans(
                 continue;
             }
             free_cols = right - cursor->pos.x;
-            const double width = (double)free_cols * (double)grid->cell_w;
-            available = width < (double)FLT_MAX ? (float)width : FLT_MAX;
+            exact_width = (double)free_cols * (double)grid->cell_w;
+            available = exact_width < (double)FLT_MAX ? (float)exact_width : FLT_MAX;
         }
 
         celg_measure_result result = {0};
@@ -278,7 +289,15 @@ static celg_status layout_spans(
             .elem_offset = offset,
             .elem_length = result.elem_count
         };
-        status = celg_internal_pixels_to_cells(result.width_px, grid->cell_w, &span.cell_rect.w);
+        if (wrap && free_cols <= INT32_MAX && result.width_px <= available &&
+            (double)result.width_px > exact_width) {
+            /* `available` was rounded up to a float. Clamp before converting,
+               which could otherwise exceed the int32 range. */
+            span.cell_rect.w = (int32_t)free_cols;
+        } else {
+            status = celg_internal_pixels_to_cells(
+                result.width_px, grid->cell_w, &span.cell_rect.w);
+        }
         if (status == CELG_OK) {
             status = celg_internal_pixels_to_cells(
                 result.height_px, grid->cell_h, &span.cell_rect.h);
@@ -336,7 +355,8 @@ celg_status celg_cursor_put_measured(
     span_list spans = {0};
     celg_status status = layout_spans(grid, &next, desc, measure, measure_ctx, &spans);
     if (status == CELG_OK) {
-        status = celg_chunk_create_spans(grid, desc, spans.items, spans.count, out_id);
+        status = celg_chunk_create_spans(
+            grid, desc, spans.items != NULL ? spans.items : &spans.first, spans.count, out_id);
     }
     if (spans.items != NULL) {
         grid->allocator.free(

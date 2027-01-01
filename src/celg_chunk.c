@@ -152,14 +152,6 @@ celg_status celg_chunk_create_spans(
     }
 
     /* Acquire everything that can fail before touching observable state. */
-    if (grid->chunk_free == 0u && grid->chunk_used == grid->chunk_capacity) {
-        celg_chunk_slot *grown = celg_internal_grow(
-            &grid->allocator, grid->chunks, &grid->chunk_capacity, sizeof *grid->chunks);
-        if (grown == NULL) {
-            return CELG_ERR_OUT_OF_MEMORY;
-        }
-        grid->chunks = grown;
-    }
     celg_chunk_slot created = {
         .alive = true,
         .visible = desc->visible,
@@ -184,6 +176,17 @@ celg_status celg_chunk_create_spans(
             return CELG_ERR_OUT_OF_MEMORY;
         }
         memcpy(created.spans, spans, size);
+    }
+    /* Grow the slots last: a grown array could not be rolled back. */
+    if (grid->chunk_free == 0u && grid->chunk_used == grid->chunk_capacity) {
+        celg_chunk_slot *grown = celg_internal_grow(
+            &grid->allocator, grid->chunks, &grid->chunk_capacity, sizeof *grid->chunks);
+        if (grown == NULL) {
+            free_spans(grid, &created);
+            free_user_data(grid, &created);
+            return CELG_ERR_OUT_OF_MEMORY;
+        }
+        grid->chunks = grown;
     }
     celg_internal_update_pixel_rects(grid, &created);
 
