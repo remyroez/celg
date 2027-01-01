@@ -169,3 +169,25 @@ _realloc
 #include <stdlib.h>
 #include <string.h>
 ```
+
+## 修正対応結果
+
+修正コミットは `5e9f928`（fix(core): resolve Phase 3 review findings P3-01 and P3-02）。`tests/test_phase3.c` は修正コミットでも今回の検証でも変更なし。
+
+- **P3-01** — `src/celg_cursor.c` で `celg_internal_grow` の呼び出し前に初回確保かどうかを `first_growth` に保存し、拡張成功後はこの真偽値で先頭スパンをコピーするか判断する。これにより、拡張後の旧 `list->items` ポインタの比較を避ける。
+- **P3-02** — `src/celg_chunk.c` で単一スパンの `pixel_rect` をそのまま保持する。複数スパンの場合は `covering_extent` が必要に応じて `nextafterf` で幅と高さを上向きに丸め、`celg_chunk_info.pixel_rect` が全スパンの `double` 精度の右端・下端を覆うようにする。幅または高さが `FLT_MAX` を超える場合は該当する寸法を `inf` とする。[仕様書 §6.1](spec.md#61-契約バリデーション) にこの規則を明記し、`tests/test_core.c` に回帰テストを追加した。
+
+CMake の構成・ビルド・CTest と両サンプルのスモークテストは Nix devShell で実行し、Git と gitleaks の検証は通常のシェルで実行した。
+
+| 構成・検証 | 結果 |
+| --- | --- |
+| `debug` | CTest 7/7 成功（2.65 秒）、終了値 0 |
+| `sanitize`（ASan + UBSan） | CTest 7/7 成功（10.80 秒）、終了値 0 |
+| `release` | CTest 7/7 成功（0.55 秒）、終了値 0 |
+| `core-only`（サンプル無効、警告をエラー扱い） | CTest 5/5 成功（2.50 秒）、終了値 0 |
+| `celg_roguelike --headless-smoke` | 2,412 チェック、失敗 0、終了値 0 |
+| `celg_console_ui --headless-smoke` | `ok (bitmap and TTF)`、失敗 0、終了値 0 |
+| `gitleaks dir --redact .` | 検出 0、終了値 0 |
+| `gitleaks git --redact --log-opts=--all .` | 33 コミットをスキャン、検出 0、終了値 0 |
+| `git diff --check` | 出力なし、終了値 0 |
+| `git status -s` | `README.md`、`README.ja.md`、`docs/architecture.md`、`docs/spec.md`、`docs/review-phase3.md` の 5 件のみ未ステージの変更（` M`）。`tests/test_phase3.c` は変更なし。終了値 0 |

@@ -25,13 +25,14 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 * **Samples / Demos**: **C++20**.
 * **Phase 1 (implemented)**: Fixed-width cell layout powering a minimal playable roguelike operable seamlessly with **both mouse and keyboard**.
 * **Phase 2 (v0.2.0, implemented)** adds multi-span right-edge wrapping with `CELG_WRAP_CELL`, measured placement via `celg_measure_fn` and `celg_cursor_put_measured`, mixed-size row advancement via `celg_line_advance_mode`, and direct multi-span creation via `celg_chunk_create_spans`. Hit testing identifies the hit span, and directional navigation reports the destination span in `celg_nav_result.span_index`.
-* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–2 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), and [Phase 2 review](docs/review-phase2.md) (Japanese).
+* **Phase 3 (v0.3.0, implemented)** adds pixel-continuous layout (`CELG_LAYOUT_PIXEL_CONTINUOUS`), cell-row snapping for line advance (`CELG_LINE_ADVANCE_CELL_ROW_SNAP`), pixel-to-cell coverage via `celg_pixel_rect_to_cells`, direct placement via `celg_chunk_create_pixel_rect` and `celg_chunk_create_pixel_spans`, and pixel cursor initialization via `celg_cursor_init_pixels`. It also adds exact pixel hit testing with `celg_hit_test_pixel` and `celg_hit_test_pixel_all`, per-group overlap policies (`celg_group_overlap_policy`), chunk `z_order`, modal groups via `celg_grid_set_modal_group`, and the `console_ui` sample.
+* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–3 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), [Phase 2 review](docs/review-phase2.md), and [Phase 3 review](docs/review-phase3.md) (Japanese).
 
 ## Build & Test
 
-From the repository root, enter the Nix Flake dev shell with `direnv allow` (with direnv installed and hooked into your shell) or `nix develop`. The shell provides CMake, Ninja, and the SDL3 and SDL3_ttf dependencies. With a local toolchain, use CMake and Ninja with a C11 compiler, plus a C++20 compiler and SDL dependencies when building the sample.
+From the repository root, enter the Nix Flake dev shell with `direnv allow` (with direnv installed and hooked into your shell) or `nix develop`. The shell provides CMake, Ninja, and the SDL3 and SDL3_ttf dependencies. With a local toolchain, use CMake and Ninja with a C11 compiler, plus a C++20 compiler and SDL dependencies when building the samples.
 
-The `debug`, `sanitize` (ASan + UBSan), and `release` presets build the core, tests, and sample. The explicit `core-only` configuration builds the C11 core and tests with the sample disabled.
+The `debug`, `sanitize` (ASan + UBSan), and `release` presets build the core, tests, and samples. The explicit `core-only` configuration builds the C11 core and tests with the samples disabled.
 
 ```sh
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug
@@ -66,6 +67,30 @@ After building the `debug` preset, launch the sample from the repository root.
 - **Menus** use the up/down movement keys to change focus. Enter, keypad Enter, or Space activates the focused item. Left-click an item or sidebar button to activate it. Esc or a click elsewhere in the grid dismisses inventory and help.
 - **Font** uses F or the `[F] Font` button to switch at runtime between SDL3_ttf and the built-in bitmap font. The sample uses the bitmap font if no TrueType font loads.
 - **Restart** with R. Quit with Q.
+
+## Console UI Sample
+
+The multi-window console demonstrates proportional text, overlap priority, modal dialogs, and live hit-test inspection. See the sample guides for details. [English](examples/console_ui/README.md) | [日本語](examples/console_ui/README.ja.md)
+
+After building the `debug` preset, launch from the repository root.
+
+```sh
+./build/debug/examples/console_ui/celg_console_ui
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--font PATH` | Try the specified TrueType font first. |
+| `--bitmap` | Start with the built-in proportional bitmap font. |
+| `--headless-smoke` | Run smoke checks without opening a window. |
+| `--screenshot FILE.bmp` | Render to a BMP with the software renderer and exit. |
+| `--modal` | Open the modal dialog in the screenshot. Use with `--screenshot`. |
+| `--cells` | Show the cell overlay in the screenshot. Use with `--screenshot`. |
+
+- Move focus with the arrow keys, `W`/`S`/`D`, `H`/`J`/`K`/`L`, or `Shift+A`. Use `Left`, `H`, or `Shift+A` to move left and `A` to cycle line advance modes. Activate the focused item with `Enter` or `Space`.
+- Press `O` to toggle the cell overlay, `P` to switch the grid overlap policy, `M` to toggle the modal dialog, and `F` to switch between TrueType and bitmap fonts. Press `R` to reset, `Esc` to close the dialog, and `Q` to quit.
+- Hover over a chunk to highlight it and update the inspector. Click a window to bring it to the front (behind the others with `Grid: Earlier`) and click a button, tag, or box to activate it. Drag a title bar to move the window in cell increments below the toolbar.
+- The overlay shows each span's occupied cells in cyan and its pixel rectangle in a yellow outline.
 
 ## License
 

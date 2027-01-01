@@ -21,13 +21,14 @@
 * **サンプル実装**: **C++20**
 * **Phase 1（実装済み）**: 固定幅セル構成で、**マウスでもキーボードでも遊べる簡易的なローグライク** を実装しました。
 * **Phase 2（v0.2.0、実装済み）**では、`CELG_WRAP_CELL` による右端での複数スパン折り返し、`celg_measure_fn` と `celg_cursor_put_measured` による計測配置、`celg_line_advance_mode` による高さの異なる要素の行送り、`celg_chunk_create_spans` による複数スパンの直接作成に対応しました。ヒットテストでは当たったスパンを取得でき、方向ナビゲーションでは移動先のスパンを `celg_nav_result.span_index` で取得できます。
-* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1–2 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)、[Phase 2 レビュー](docs/review-phase2.md)。
+* **Phase 3（v0.3.0、実装済み）**では、`CELG_LAYOUT_PIXEL_CONTINUOUS` によるピクセル連続配置、`CELG_LINE_ADVANCE_CELL_ROW_SNAP` によるセル行境界への行送り、`celg_pixel_rect_to_cells` による占有セルの逆算、`celg_chunk_create_pixel_rect` と `celg_chunk_create_pixel_spans` による直接配置、`celg_cursor_init_pixels` によるピクセル座標でのカーソル初期化に対応しました。さらに、`celg_hit_test_pixel` と `celg_hit_test_pixel_all` による精密なヒット判定、グループ別の重なり方針（`celg_group_overlap_policy`）、チャンクの `z_order`、`celg_grid_set_modal_group` によるモーダルグループ、および `console_ui` サンプルを追加しました。
+* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1–3 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)、[Phase 2 レビュー](docs/review-phase2.md)、[Phase 3 レビュー](docs/review-phase3.md)。
 
 ## ビルドとテスト
 
 リポジトリのルートで、シェルにフック済みの direnv なら `direnv allow`、または `nix develop` で Nix Flake の開発シェルに入ります。CMake、Ninja、SDL3、SDL3_ttf は開発シェルで利用できます。ローカルのツールチェーンを使う場合は CMake、Ninja、C11 コンパイラを用意し、サンプルもビルドする場合は C++20 コンパイラと SDL の依存ライブラリを追加してください。
 
-`debug`、`sanitize`（ASan + UBSan）、`release` の各プリセットでコア・テスト・サンプルをビルドします。`core-only` はサンプルを無効にし、C11 コアとテストをビルドする明示的な構成です。
+`debug`、`sanitize`（ASan + UBSan）、`release` の各プリセットでコア・テスト・両方のサンプルをビルドします。`core-only` はサンプルを無効にし、C11 コアとテストをビルドする明示的な構成です。
 
 ```sh
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug
@@ -62,6 +63,30 @@ Phase 2 では、単語単位で折り返してマウス直下のスパンを強
 - **メニュー**は上下移動キーで項目を選び、Enter、テンキーの Enter、Space で実行します。項目やサイドバーのボタンも左クリックで実行できます。Esc またはグリッド内のポップアップ外をクリックするとインベントリやヘルプが閉じます。
 - **フォント**は F または `[F] Font` ボタンで、SDL3_ttf と内蔵ビットマップフォントの間を実行中に切り替えます。TrueType フォントが読み込めない場合は内蔵フォントを使います。
 - **再スタート**は R、終了は Q です。
+
+## コンソール UI サンプル
+
+プロポーショナル文字を配置するマルチウィンドウのコンソールで、重なり優先度、モーダルダイアログ、ヒット判定のライブ表示を試せます。詳細はサンプルガイドを参照してください。[English](examples/console_ui/README.md) | [日本語](examples/console_ui/README.ja.md)
+
+`debug` プリセットでビルドした後、リポジトリのルートから起動します。
+
+```sh
+./build/debug/examples/console_ui/celg_console_ui
+```
+
+| オプション | 動作 |
+| --- | --- |
+| `--font PATH` | 指定した TrueType フォントを優先して読み込みます。 |
+| `--bitmap` | 内蔵のプロポーショナル・ビットマップフォントで起動します。 |
+| `--headless-smoke` | ウィンドウを開かずスモークテストを実行します。 |
+| `--screenshot FILE.bmp` | ソフトウェアレンダラーで BMP に出力して終了します。 |
+| `--modal` | スクリーンショットにモーダルダイアログを表示します。`--screenshot` と併用します。 |
+| `--cells` | スクリーンショットにセルのオーバーレイを表示します。`--screenshot` と併用します。 |
+
+- 矢印キー、`W`／`S`／`D`、`H`／`J`／`K`／`L`、`Shift+A` でフォーカスを移動します。左移動は `←`、`H`、`Shift+A` です。`A` で行送りモードを切り替え、`Enter` または `Space` でフォーカス中の項目を実行します。
+- `O` でセルのオーバーレイ、`P` でグリッドの重なり方針、`M` でモーダルダイアログ、`F` で TrueType とビットマップフォントを切り替えます。`R` で初期化、`Esc` でダイアログを閉じ、`Q` で終了します。
+- ポインタ下のチャンクを強調してインスペクタを更新します。ウィンドウをクリックすると前面に出ます（`Grid: Earlier` では奥に回ります）。ボタン・タグ・ボックスはクリックで実行します。タイトルバーをドラッグすると、ツールバーより下の範囲でセル単位に移動できます。
+- オーバーレイでは各スパンの占有セルを水色、ピクセル矩形を黄色の枠で表示します。
 
 ## ライセンス
 

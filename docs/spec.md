@@ -915,4 +915,4 @@ celg_status celg_nav_move_from_cell(
 
 * **Phase 1（v0.1.0・実装済み）**: 固定幅セルグリッド、チャンク＆値コピー `user_data`、不透明グループ遮断、ヒットテスト、8 方向ナビゲーション、C++20 ローグライクサンプル。
 * **Phase 2（v0.2.0・実装済み）**: `CELG_WRAP_CELL`、`celg_measure_fn`、`celg_cursor_put_measured`、`celg_chunk_create_spans`、`celg_line_advance_mode`、複数 `Span` ヒット／遮蔽／方向ナビゲーション対応。
-* **Phase 3（v0.3.0・実装対象）**: `CELG_LAYOUT_PIXEL_CONTINUOUS`、`CELG_LINE_ADVANCE_CELL_ROW_SNAP`、`celg_pixel_rect_to_cells`、`celg_chunk_create_pixel_rect` / `_pixel_spans`、`celg_cursor_init_pixels`、`celg_hit_test_pixel` 精密判定＆`celg_hit_test_pixel_all`、グループ別 `overlap_policy`・チャンク `z_order`・モーダルグループ制御、レトロコンソール風マルチウィンドウ UI サンプル（`examples/console_ui/`）。
+* **Phase 3（v0.3.0・実装済み）**: `CELG_LAYOUT_PIXEL_CONTINUOUS`、`CELG_LINE_ADVANCE_CELL_ROW_SNAP`、`celg_pixel_rect_to_cells`、`celg_chunk_create_pixel_rect` / `_pixel_spans`、`celg_cursor_init_pixels`、`celg_hit_test_pixel` 精密判定＆`celg_hit_test_pixel_all`、グループ別 `overlap_policy`・チャンク `z_order`・モーダルグループ制御、レトロコンソール風マルチウィンドウ UI サンプル（`examples/console_ui/`）。
