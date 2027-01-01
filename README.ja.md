@@ -2,6 +2,8 @@
 
 [English](README.md) | 日本語
 
+[![CI](https://github.com/remyroez/celg/actions/workflows/ci.yml/badge.svg)](https://github.com/remyroez/celg/actions/workflows/ci.yml)
+
 **celg（Cell Grid）** は、伝統的ローグライクの開発やゲーム内のターミナル／レトロコンソール風表現に向けた、**描画非依存（Renderer-agnostic）のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ**です。
 
 ---
@@ -22,7 +24,7 @@
 * **Phase 1（実装済み）**: 固定幅セル構成で、**マウスでもキーボードでも遊べる簡易的なローグライク** を実装しました。
 * **Phase 2（v0.2.0、実装済み）**では、`CELG_WRAP_CELL` による右端での複数スパン折り返し、`celg_measure_fn` と `celg_cursor_put_measured` による計測配置、`celg_line_advance_mode` による高さの異なる要素の行送り、`celg_chunk_create_spans` による複数スパンの直接作成に対応しました。ヒットテストでは当たったスパンを取得でき、方向ナビゲーションでは移動先のスパンを `celg_nav_result.span_index` で取得できます。
 * **Phase 3（v0.3.0、実装済み）**では、`CELG_LAYOUT_PIXEL_CONTINUOUS` によるピクセル連続配置、`CELG_LINE_ADVANCE_CELL_ROW_SNAP` によるセル行境界への行送り、`celg_pixel_rect_to_cells` による占有セルの逆算、`celg_chunk_create_pixel_rect` と `celg_chunk_create_pixel_spans` による直接配置、`celg_cursor_init_pixels` によるピクセル座標でのカーソル初期化に対応しました。さらに、`celg_hit_test_pixel` と `celg_hit_test_pixel_all` による精密なヒット判定、グループ別の重なり方針（`celg_group_overlap_policy`）、チャンクの `z_order`、`celg_grid_set_modal_group` によるモーダルグループ、および `console_ui` サンプルを追加しました。
-* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1–3 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)、[Phase 2 レビュー](docs/review-phase2.md)、[Phase 3 レビュー](docs/review-phase3.md)。
+* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1–3 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)、[Phase 2 レビュー](docs/review-phase2.md)、[Phase 3 レビュー](docs/review-phase3.md)、[変更履歴](CHANGELOG.md)。
 
 ## ビルドとテスト
 
@@ -87,6 +89,21 @@ Phase 2 では、単語単位で折り返してマウス直下のスパンを強
 - `O` でセルのオーバーレイ、`P` でグリッドの重なり方針、`V` で行送りモード、`M` でモーダルダイアログ、`F` で TrueType とビットマップフォントを切り替えます。`R` で初期化、`Esc` でダイアログを閉じ、`Q` で終了します。
 - ポインタ下のチャンクを強調してインスペクタを更新します。ウィンドウをクリックすると前面に出ます（`Grid: Earlier` では奥に回ります）。ボタン・タグ・ボックスはクリックで実行します。タイトルバーをドラッグすると、ツールバーより下の範囲でセル単位に移動できます。
 - オーバーレイでは各スパンの占有セルを水色、ピクセル矩形を黄色の枠で表示します。
+
+## Web デモ（GitHub Pages）
+
+両方の C++20 サンプルを Emscripten（`SDL3` + `SDL3_ttf` + DejaVu フォント同梱）で WebAssembly 化し、GitHub Pages で公開する構成を用意しています。
+
+* **ランチャー**: [https://remyroez.github.io/celg/](https://remyroez.github.io/celg/)
+* **ローグライク**: [https://remyroez.github.io/celg/roguelike/](https://remyroez.github.io/celg/roguelike/)
+* **コンソール UI**: [https://remyroez.github.io/celg/console_ui/](https://remyroez.github.io/celg/console_ui/)
+
+ブラウザ上でも `F` キーで同梱 TrueType フォントと内蔵ビットマップフォントを動的に切り替えられます。ローカルでビルド・確認する場合は以下を実行します。
+
+```sh
+nix develop .#web -c ./tools/build-web.sh
+python3 -m http.server --directory dist
+```
 
 ## ライセンス
 

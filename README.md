@@ -2,6 +2,8 @@
 
 English | [日本語](README.ja.md)
 
+[![CI](https://github.com/remyroez/celg/actions/workflows/ci.yml/badge.svg)](https://github.com/remyroez/celg/actions/workflows/ci.yml)
+
 **celg** is a renderer-agnostic, cell-based terminal-style layout and spatial navigation library written in **C11**, designed for traditional roguelikes, TUI-inspired game interfaces, and diegetic in-game console screens.
 
 ---
@@ -26,7 +28,7 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 * **Phase 1 (implemented)**: Fixed-width cell layout powering a minimal playable roguelike operable seamlessly with **both mouse and keyboard**.
 * **Phase 2 (v0.2.0, implemented)** adds multi-span right-edge wrapping with `CELG_WRAP_CELL`, measured placement via `celg_measure_fn` and `celg_cursor_put_measured`, mixed-size row advancement via `celg_line_advance_mode`, and direct multi-span creation via `celg_chunk_create_spans`. Hit testing identifies the hit span, and directional navigation reports the destination span in `celg_nav_result.span_index`.
 * **Phase 3 (v0.3.0, implemented)** adds pixel-continuous layout (`CELG_LAYOUT_PIXEL_CONTINUOUS`), cell-row snapping for line advance (`CELG_LINE_ADVANCE_CELL_ROW_SNAP`), pixel-to-cell coverage via `celg_pixel_rect_to_cells`, direct placement via `celg_chunk_create_pixel_rect` and `celg_chunk_create_pixel_spans`, and pixel cursor initialization via `celg_cursor_init_pixels`. It also adds exact pixel hit testing with `celg_hit_test_pixel` and `celg_hit_test_pixel_all`, per-group overlap policies (`celg_group_overlap_policy`), chunk `z_order`, modal groups via `celg_grid_set_modal_group`, and the `console_ui` sample.
-* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–3 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), [Phase 2 review](docs/review-phase2.md), and [Phase 3 review](docs/review-phase3.md) (Japanese).
+* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–3 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), [Phase 2 review](docs/review-phase2.md), [Phase 3 review](docs/review-phase3.md) (Japanese), and [Changelog](CHANGELOG.md).
 
 ## Build & Test
 
@@ -91,6 +93,21 @@ After building the `debug` preset, launch from the repository root.
 - Press `O` to toggle the cell overlay, `P` to switch the grid overlap policy, `V` to cycle line advance modes, `M` to toggle the modal dialog, and `F` to switch between TrueType and bitmap fonts. Press `R` to reset, `Esc` to close the dialog, and `Q` to quit.
 - Hover over a chunk to highlight it and update the inspector. Click a window to bring it to the front (behind the others with `Grid: Earlier`) and click a button, tag, or box to activate it. Drag a title bar to move the window in cell increments below the toolbar.
 - The overlay shows each span's occupied cells in cyan and its pixel rectangle in a yellow outline.
+
+## Live Web Demos
+
+Both C++20 samples are built for WebAssembly with Emscripten (`SDL3` + `SDL3_ttf` + bundled DejaVu fonts) and published on GitHub Pages:
+
+* **Launcher**: [https://remyroez.github.io/celg/](https://remyroez.github.io/celg/)
+* **Roguelike**: [https://remyroez.github.io/celg/roguelike/](https://remyroez.github.io/celg/roguelike/)
+* **Console UI**: [https://remyroez.github.io/celg/console_ui/](https://remyroez.github.io/celg/console_ui/)
+
+Press `F` inside either demo to toggle live between the bundled TrueType font and the built-in bitmap font. To build and serve the Web demos locally:
+
+```sh
+nix develop .#web -c ./tools/build-web.sh
+python3 -m http.server --directory dist
+```
 
 ## License
 
