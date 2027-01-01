@@ -128,7 +128,7 @@ static void check_moved_to_span(
 static void test_grid_create_validation(void)
 {
     const celg_grid_config good = celg_grid_config_default();
-    max_align_t dummy;
+    celg_test_max_align_t dummy;
     celg_grid *const garbage = (celg_grid *)(void *)&dummy; /* Must be overwritten. */
     celg_grid *grid = NULL;
 
@@ -519,7 +519,7 @@ static void test_user_data(void)
     source[0] = 'J'; /* The chunk owns a copy. */
     const void *data = celg_chunk_user_data(grid, id, &size);
     CELG_CHECK(data != NULL && size == sizeof source && memcmp(data, "hello", size) == 0);
-    CELG_CHECK_EQ((uintptr_t)data % alignof(max_align_t), 0);
+    CELG_CHECK_EQ((uintptr_t)data % alignof(celg_test_max_align_t), 0);
     CELG_CHECK(celg_chunk_user_data(grid, id, NULL) == data);
     CELG_CHECK(celg_chunk_user_data_mut(grid, id, &size) == data);
     ((char *)celg_chunk_user_data_mut(grid, id, NULL))[0] = 'c';
@@ -539,7 +539,7 @@ static void test_user_data(void)
     CHECK_OK(celg_chunk_set_user_data(grid, id, (const char *)data + 1, 5));
     data = celg_chunk_user_data(grid, id, &size);
     CELG_CHECK(size == 5 && memcmp(data, "ello", 5) == 0);
-    CELG_CHECK_EQ((uintptr_t)data % alignof(max_align_t), 0);
+    CELG_CHECK_EQ((uintptr_t)data % alignof(celg_test_max_align_t), 0);
     CELG_CHECK_EQ(t.live, live);
 
     /* Size 0 stores nothing, whatever the pointer. */

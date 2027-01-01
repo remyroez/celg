@@ -281,12 +281,12 @@ static void test_memory_cycles(void)
                 size_t size;
                 const void *p = celg_chunk_user_data(grid, id, &size);
                 CELG_CHECK(p != NULL && p != &source && size == cd.user_data_size);
-                CELG_CHECK_EQ((uintptr_t)p % _Alignof(max_align_t), 0);
+                CELG_CHECK_EQ((uintptr_t)p % _Alignof(celg_test_max_align_t), 0);
                 CELG_CHECK_EQ(memcmp(p, &source, size), 0);
                 OK(celg_chunk_set_user_data(grid, id, &source, sizeof source));
                 payload *copy = celg_chunk_user_data_mut(grid, id, &size);
                 CELG_CHECK(copy != NULL && size == sizeof source);
-                CELG_CHECK_EQ((uintptr_t)copy % _Alignof(max_align_t), 0);
+                CELG_CHECK_EQ((uintptr_t)copy % _Alignof(celg_test_max_align_t), 0);
                 CELG_CHECK(copy->scale == source.scale && copy->code == source.code);
             }
             celg_grid_clear(grid);
