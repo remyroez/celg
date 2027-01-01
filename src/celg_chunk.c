@@ -196,6 +196,17 @@ static float to_float(double value)
     return value <= (double)FLT_MAX ? (float)value : INFINITY;
 }
 
+/* The smallest float extent from start whose half-open interval, evaluated in
+   double as by the hit test, reaches end. */
+static float covering_extent(float start, double end)
+{
+    float extent = to_float(end - (double)start);
+    while (isfinite(extent) && (double)start + (double)extent < end) {
+        extent = nextafterf(extent, INFINITY);
+    }
+    return extent;
+}
+
 /* Pixel bounding box of a chunk. */
 static celg_rect_f32 bounding_pixels(const celg_grid *grid, const celg_chunk_slot *chunk)
 {
@@ -203,23 +214,24 @@ static celg_rect_f32 bounding_pixels(const celg_grid *grid, const celg_chunk_slo
         return celg_internal_pixel_rect(grid, chunk->bounds);
     }
     const celg_span *spans = celg_internal_spans(chunk);
+    if (chunk->span_count == 1u) {
+        return spans[0].pixel_rect;
+    }
     float x0 = spans[0].pixel_rect.x;
     float y0 = spans[0].pixel_rect.y;
+    double max_right = (double)x0 + (double)spans[0].pixel_rect.w;
+    double max_bottom = (double)y0 + (double)spans[0].pixel_rect.h;
     for (size_t i = 1u; i < chunk->span_count; ++i) {
-        x0 = spans[i].pixel_rect.x < x0 ? spans[i].pixel_rect.x : x0;
-        y0 = spans[i].pixel_rect.y < y0 ? spans[i].pixel_rect.y : y0;
-    }
-    /* Relative to the corner, so that the size of a single span is exact. */
-    double w = 0.0;
-    double h = 0.0;
-    for (size_t i = 0u; i < chunk->span_count; ++i) {
         const celg_rect_f32 rect = spans[i].pixel_rect;
-        const double right = (double)rect.x - (double)x0 + (double)rect.w;
-        const double bottom = (double)rect.y - (double)y0 + (double)rect.h;
-        w = right > w ? right : w;
-        h = bottom > h ? bottom : h;
+        const double right = (double)rect.x + (double)rect.w;
+        const double bottom = (double)rect.y + (double)rect.h;
+        x0 = rect.x < x0 ? rect.x : x0;
+        y0 = rect.y < y0 ? rect.y : y0;
+        max_right = right > max_right ? right : max_right;
+        max_bottom = bottom > max_bottom ? bottom : max_bottom;
     }
-    return (celg_rect_f32){x0, y0, to_float(w), to_float(h)};
+    return (celg_rect_f32){
+        x0, y0, covering_extent(x0, max_right), covering_extent(y0, max_bottom)};
 }
 
 /* --- Creation ---------------------------------------------------------------- */

@@ -553,6 +553,7 @@ celg_status celg_group_get_chunks(
   * `layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS` のチャンクを作成する。`desc->cell_rect` は無視する。
   * 各スパンの `pixel_rect` を検証（NaN・Inf 不可、`w >= 0 && h >= 0`）し、`celg_pixel_rect_to_cells` で `cell_rect` を逆算する。
   * `celg_chunk_info.pixel_rect` は全スパンの `pixel_rect` の外接矩形、`celg_chunk_info.cell_rect` は全スパンの `cell_rect` の外接矩形（外接幅/高さが `INT32_MAX` 超なら `CELG_ERR_OUT_OF_BOUNDS`）。
+  * 複数スパンの場合、`celg_chunk_info.pixel_rect` の幅・高さは、`double` 精度の半開区間が全スパンの右端・下端を覆う最小の `float` へ上向きに丸める（`FLT_MAX` を超える場合は `inf`）。単一スパンでは `pixel_rect` をそのまま保持する。
   * `out_id == NULL` 許容。`span_count == 1` はインライン保持、`span_count * sizeof(celg_span)` オーバーフローは `CELG_ERR_OUT_OF_MEMORY`。確保順序（`user_data` → スパン配列 → スロット拡張）と失敗時ロールバックは `celg_chunk_create_spans` と同じ。
 * `celg_chunk_set_cell_rect`:
   * 複数スパンを持つチャンクに対しても使用可能とし、先頭スパンの `elem_offset` / `elem_length` を維持した `CELG_LAYOUT_CELL_SNAP` の単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。

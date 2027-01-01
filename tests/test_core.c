@@ -3394,6 +3394,95 @@ static void test_pixel_measured_allocations(void)
     }
 }
 
+/* P3-02: the pixel box of a multi-span chunk covers every span. */
+static void test_pixel_bounding_box(void)
+{
+    const celg_chunk_desc desc = celg_chunk_desc_default();
+    const float inside = 4.099999904632568359375f; /* Just inside 4 + 0.1f. */
+    celg_chunk_info info;
+    celg_chunk_id id;
+
+    for (int axis = 0; axis < 2; ++axis) {
+        celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+        const celg_span spans[] = {
+            {.pixel_rect = {0, 0, 1, 1}},
+            {.pixel_rect = axis == 0 ? (celg_rect_f32){4, 0, 0.1f, 1}
+                                     : (celg_rect_f32){0, 4, 1, 0.1f}}
+        };
+        CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, spans, 2, &id));
+        CHECK_OK(celg_chunk_get_info(grid, id, &info));
+        const float start = axis == 0 ? info.pixel_rect.x : info.pixel_rect.y;
+        const float extent = axis == 0 ? info.pixel_rect.w : info.pixel_rect.h;
+        CELG_CHECK((double)start + (double)extent >= 4.0 + (double)0.1f);
+        CELG_CHECK((double)inside >= (double)start &&
+                   (double)inside < (double)start + (double)extent);
+        const celg_hit_result hit =
+            pixel_hit(grid, axis == 0 ? inside : 0.0f, axis == 0 ? 0.0f : inside);
+        CELG_CHECK(hit.kind == CELG_HIT_CHUNK && hit.span_index == 1u);
+        celg_grid_destroy(grid);
+    }
+
+    /* A single span is kept verbatim. */
+    celg_grid *grid = make_pixel_grid(NULL, 10.0f, 20.0f);
+    const celg_span single = {.pixel_rect = {4.0f, 0.3f, 0.1f, 1.1f}};
+    CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, &single, 1, &id));
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CHECK_RECT(info.pixel_rect, 4.0f, 0.3f, 0.1f, 1.1f);
+    celg_grid_destroy(grid);
+
+    /* An extent beyond FLT_MAX becomes infinite. */
+    grid = make_pixel_grid(NULL, FLT_MAX, 20.0f);
+    const celg_span apart[] = {
+        {.pixel_rect = {-FLT_MAX / 2.0f, 0, 1, 1}},
+        {.pixel_rect = {FLT_MAX / 2.0f, 0, FLT_MAX / 2.0f, 1}}
+    };
+    CHECK_OK(celg_chunk_create_pixel_spans(grid, &desc, apart, 2, &id));
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    CELG_CHECK(info.pixel_rect.x == -FLT_MAX / 2.0f && info.pixel_rect.w == INFINITY);
+    CELG_CHECK(info.pixel_rect.y == 0.0f && info.pixel_rect.h == 1.0f);
+    celg_grid_destroy(grid);
+}
+
+static celg_status measure_one(
+    const void *user_data, size_t user_data_size, size_t elem_offset, size_t elem_count,
+    float available_width_px, celg_measure_result *out_result, void *ctx)
+{
+    (void)user_data;
+    (void)user_data_size;
+    (void)elem_offset;
+    (void)elem_count;
+    (void)available_width_px;
+    (void)ctx;
+    *out_result = (celg_measure_result){1.0f, 1.0f, 0.0f, 1};
+    return CELG_OK;
+}
+
+/* P3-01: the temporary span list grows past its first allocation (16, 32, 64). */
+static void test_pixel_measured_growth(void)
+{
+    enum { SPANS = 40 };
+    tracker t = {0};
+    celg_grid *grid = make_pixel_grid(&t, 10.0f, 20.0f);
+    celg_chunk_desc desc = celg_chunk_desc_default();
+    desc.elem_length = SPANS;
+    celg_span spans[SPANS];
+    celg_cursor c;
+    celg_chunk_id id;
+    size_t total;
+
+    CHECK_OK(celg_cursor_init_pixels(
+        grid, (celg_vec2_f32){0, 0}, (celg_rect_f32){0, 0, 0, 0}, 1, CELG_WRAP_NONE, &c));
+    CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_one, NULL, &id));
+    CHECK_OK(celg_chunk_get_spans(grid, id, spans, SPANS, &total));
+    CELG_CHECK_EQ(total, SPANS);
+    for (size_t i = 0; i < SPANS; ++i) {
+        CHECK_RECT(spans[i].pixel_rect, (float)i, 0.0f, 1.0f, 1.0f);
+        CELG_CHECK(spans[i].elem_offset == i && spans[i].elem_length == 1u);
+    }
+    celg_grid_destroy(grid);
+    CELG_CHECK_EQ(t.live, 0);
+}
+
 /* --- Phase 3: priorities ------------------------------------------------------------ */
 
 static void test_group_modes(void)
@@ -3810,6 +3899,8 @@ int main(void)
     test_pixel_measured();
     test_pixel_measured_failures();
     test_pixel_measured_allocations();
+    test_pixel_bounding_box();
+    test_pixel_measured_growth();
     test_group_modes();
     test_inner_priority();
     test_modal_group();

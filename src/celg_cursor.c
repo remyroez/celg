@@ -416,12 +416,14 @@ static celg_status append_span(const celg_grid *grid, span_list *list, celg_span
         return CELG_OK;
     }
     if (list->items == NULL || list->count == list->capacity) {
+        /* A successful grow ends the lifetime of the old pointer value. */
+        const bool first_growth = list->items == NULL;
         celg_span *grown = celg_internal_grow(
             &grid->allocator, list->items, &list->capacity, sizeof *list->items);
         if (grown == NULL) {
             return CELG_ERR_OUT_OF_MEMORY;
         }
-        if (list->items == NULL) {
+        if (first_growth) {
             grown[0] = list->first;
         }
         list->items = grown;
