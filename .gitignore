@@ -1,0 +1,21 @@
+# Build outputs
+build/
+out/
+cmake-build-*/
+
+# IDE & LSP artifacts
+compile_commands.json
+.cache/
+.vscode/
+.idea/
+
+# Nix / direnv / mise local artifacts
+result
+result-*
+.direnv/
+.envrc.local
+mise.local.toml
+
+# OS files
+.DS_Store
+Thumbs.db
