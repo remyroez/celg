@@ -98,6 +98,7 @@ celg_status celg_chunk_create(
         return status;
     }
 
+    const uint64_t order_seq = celg_internal_next_seq(grid);
     uint32_t index = grid->chunk_free;
     uint32_t generation = 1u;
     if (index != 0u) {
@@ -119,7 +120,7 @@ celg_status celg_chunk_create(
             .elem_offset = desc->elem_offset,
             .elem_length = desc->elem_length
         },
-        .order_seq = grid->next_seq++,
+        .order_seq = order_seq,
         .tag = desc->tag,
         .user_data = user_data,
         .user_data_size = desc->user_data_size
@@ -137,13 +138,22 @@ celg_status celg_chunk_create(
 /* Converts a pixel extent to a cell count, rounding up to at least 1. */
 static celg_status pixels_to_cells(float pixels, float cell_size, int32_t *out_cells)
 {
-    const float cells = ceilf(pixels / cell_size);
+    const double cells = ceil((double)pixels / (double)cell_size);
 
     /* Also rejects an infinite quotient. */
-    if (!(cells < CELG_INT32_LIMIT_F)) {
+    if (!(cells <= (double)INT32_MAX)) {
         return CELG_ERR_OUT_OF_BOUNDS;
     }
-    *out_cells = cells > 1.0f ? (int32_t)cells : 1;
+    int32_t out = cells > 1.0 ? (int32_t)cells : 1;
+
+    /* A quotient rounded down must not leave the extent uncovered. */
+    while ((double)out * (double)cell_size < (double)pixels) {
+        if (out == INT32_MAX) {
+            return CELG_ERR_OUT_OF_BOUNDS;
+        }
+        ++out;
+    }
+    *out_cells = out;
     return CELG_OK;
 }
 
@@ -347,7 +357,7 @@ celg_status celg_chunk_bring_to_front(celg_grid *grid, celg_chunk_id id)
     celg_chunk_slot *chunk = NULL;
     const celg_status status = find_chunk(grid, id, &chunk);
     if (status == CELG_OK) {
-        chunk->order_seq = grid->next_seq++;
+        chunk->order_seq = celg_internal_next_seq(grid);
     }
     return status;
 }

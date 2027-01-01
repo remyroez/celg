@@ -187,6 +187,7 @@ typedef struct celg_span {
 
 * Phase 1 では 1 チャンク = 1 スパン（`span_count == 1`）を常に保持する。
 * `pixel_rect` は `{ cell_rect.x * cell_w, cell_rect.y * cell_h, cell_rect.w * cell_w, cell_rect.h * cell_h }`。
+* 極端なセル寸法（`FLT_MAX` など）で `cell_rect.w * cell_w` 等の積が `float` の範囲を超える場合、Phase 1 では `pixel_rect` の値が `inf` になることがある。
 
 ---
 
@@ -240,6 +241,7 @@ celg_status celg_grid_get_overlap_policy(const celg_grid *grid, celg_overlap_pol
   * `celg_grid_create` で `overlap_policy` が未定義値、または `allocator` が部分指定の場合も `CELG_ERR_INVALID_ARG`。
   * `celg_grid_create` が失敗した場合、`out_grid != NULL` であれば `*out_grid = NULL` を書き込む。
   * `celg_grid_resize` は既存グループおよびチャンクを破棄せず、`cell_w` / `cell_h` 変更に応じて全チャンクの `span[0].pixel_rect` を再計算する。
+  * 正の有限値であればセル寸法に上限は設けない。`cols * cell_w` / `rows * cell_h` が `float` の範囲を超える場合（`cell_w = FLT_MAX` など）、Phase 1 では `total_width_px` / `total_height_px` が `inf` になることがある。`cell_rect` との積である `pixel_rect` も同様（§3.2）。
 * `celg_grid_destroy(NULL)` および `celg_grid_clear(NULL)` は安全な no-op。
 * `celg_grid_clear`:
   * 全グループ・全チャンクを破棄し、`user_data` 等の確保済みメモリを解放する。
@@ -320,6 +322,11 @@ celg_status celg_grid_get_groups(
   * それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
 * `celg_group_create`:
   * 単調増加シーケンス `order_seq` を発番する。`out_id == NULL` を許容する（ID を保持しない配置を許可）。失敗時、`out_id != NULL` なら `CELG_GROUP_NONE` を書き込む。
+* スロット数の上限:
+  * グループ・チャンクの各スロット数は最大 `UINT32_MAX - 1`。上限を超える作成は `CELG_ERR_OUT_OF_MEMORY`。
+* `order_seq` の枯渇と再採番:
+  * `order_seq` はグループとチャンクで共有する。`UINT64_MAX` を発番し終えた場合、次の発番（作成・前面化）の直前に、生存中の全グループ・全チャンクの `order_seq` を相対順を保ったまま `1..N` に再採番する（追加のメモリ確保は行わず、失敗しない）。
+  * 再採番をまたいで、以前に取得した `order_seq` の値を現在の値と比較してはならない。
 * `celg_group_destroy`:
   * 所属する全チャンクも破棄し、グループおよび各チャンクスロットの `generation` をインクリメントする。
   * 無効ハンドル時は `CELG_ERR_INVALID_HANDLE`。
@@ -451,6 +458,7 @@ celg_status celg_group_get_chunks(
 * `celg_chunk_create_from_pixels`:
   * `width_px` または `height_px` が NaN・Inf・負値（`< 0.0f`）の場合は `CELG_ERR_INVALID_ARG`。
   * セル境界スナップ切り上げ算出: `cells_w = max(1, ceil(width_px / cell_w))`, `cells_h = max(1, ceil(height_px / cell_h))`（`0.0f` 指定時も最低 1 セル）。
+  * 除算は `ceil` の前に両オペランドを `double` に拡張して行う。結果のセル範囲（`cells * cell_size`、`double` 評価）は要求ピクセル寸法を必ず覆う。
   * 算出結果が `INT32_MAX` を超える場合は `CELG_ERR_OUT_OF_BOUNDS`。
   * `desc->cell_rect.x`, `desc->cell_rect.y` を左上セル位置とし、`{x, y, cells_w, cells_h}` でチャンクを生成する（`desc->cell_rect.w` / `h` は無視する）。
 * `user_data` コピー保持とアライメント・強い例外安全性:
@@ -470,6 +478,7 @@ celg_status celg_group_get_chunks(
   * 無効な `id` の場合は `CELG_ERR_INVALID_HANDLE`。それ以外は `celg_grid_get_groups` と同じ配列取得規則。
 * `celg_chunk_bring_to_front`:
   * チャンクの `order_seq` を新しい単調増加値に更新する。
+* スロット数の上限（`UINT32_MAX - 1`）と `order_seq` 枯渇時の再採番は §5.1 と同じ規則に従う。
 
 ### 6.2 カーソル配置ヘルパー（`celg_cursor`）
 
@@ -549,7 +558,9 @@ celg_status celg_hit_test_cell_all(
 * `celg_pixel_to_cell`:
   * `grid == NULL || out_cell == NULL` → `CELG_ERR_INVALID_ARG`。
   * `px` または `py` が NaN・Inf・負値（`< 0.0f`）、または算出セル座標が `[0, cols) × [0, rows)` 外 → `CELG_ERR_OUT_OF_BOUNDS`。
-  * 算出は `floorf(px / cell_w)`・`floorf(py / cell_h)` を `float`/`double` 範囲で検証してから `int32_t` に変換する（未定義動作防止）。
+  * 範囲判定は半開区間 `[0, cols * (double)cell_w)` × `[0, rows * (double)cell_h)` を `double` 精度で評価する。
+  * セル座標は `floor((double)px / (double)cell_w)`（`py` も同様）で算出し、範囲内の点で商が `cols` / `rows` に丸め上がった場合は `cols - 1` / `rows - 1` とする。`int32_t` への変換は範囲検証後に行う（未定義動作防止）。
+  * `float` に丸めた `total_width_px` は、この判定境界と一致しない場合がある。
 * `celg_hit_test_cell`:
   * `grid == NULL || out_result == NULL` → `CELG_ERR_INVALID_ARG`。
   * `(cell_x, cell_y)` がグリッド外（`< 0` または `>= cols` / `>= rows`）の場合、`out_result->kind = CELG_HIT_NONE`、`cell = {cell_x, cell_y}`、他はゼロ／`NONE` で `CELG_OK` を返す。

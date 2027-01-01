@@ -123,12 +123,17 @@ static bool pixel_to_index(float pixel, float cell_size, int32_t count, int32_t 
     if (!isfinite(pixel) || pixel < 0.0f) {
         return false;
     }
-    const float index = floorf(pixel / cell_size);
-    /* Range-check as float first: converting an unrepresentable value is UB. */
-    if (!(index < CELG_INT32_LIMIT_F) || (int32_t)index >= count) {
+    const double px = (double)pixel;
+    const double cw = (double)cell_size;
+    if (px >= (double)count * cw) {
         return false;
     }
-    *out_index = (int32_t)index;
+    const double index = floor(px / cw);
+    if (!(index >= 0.0)) {
+        return false;
+    }
+    /* Range-check before converting; an in-bounds quotient may round up. */
+    *out_index = index >= (double)count ? count - 1 : (int32_t)index;
     return true;
 }
 

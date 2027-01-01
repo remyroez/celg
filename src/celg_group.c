@@ -48,20 +48,22 @@ celg_status celg_group_create(
         return mode_status;
     }
 
+    if (grid->group_free == 0u && grid->group_used == grid->group_capacity) {
+        celg_group_slot *grown = celg_internal_grow(
+            &grid->allocator, grid->groups, &grid->group_capacity, sizeof *grid->groups);
+        if (grown == NULL) {
+            return CELG_ERR_OUT_OF_MEMORY;
+        }
+        grid->groups = grown;
+    }
+
+    const uint64_t order_seq = celg_internal_next_seq(grid);
     uint32_t index = grid->group_free;
     uint32_t generation = 1u;
     if (index != 0u) {
         generation = grid->groups[index - 1u].generation;
         grid->group_free = grid->groups[index - 1u].next_free;
     } else {
-        if (grid->group_used == grid->group_capacity) {
-            celg_group_slot *grown = celg_internal_grow(
-                &grid->allocator, grid->groups, &grid->group_capacity, sizeof *grid->groups);
-            if (grown == NULL) {
-                return CELG_ERR_OUT_OF_MEMORY;
-            }
-            grid->groups = grown;
-        }
         index = ++grid->group_used;
     }
 
@@ -74,7 +76,7 @@ celg_status celg_group_create(
         .bounds = desc->bounds,
         .layout_mode = desc->layout_mode,
         .wrap_mode = desc->wrap_mode,
-        .order_seq = grid->next_seq++,
+        .order_seq = order_seq,
         .tag = desc->tag
     };
     ++grid->group_count;
@@ -209,7 +211,7 @@ celg_status celg_group_bring_to_front(celg_grid *grid, celg_group_id id)
     celg_group_slot *group = NULL;
     const celg_status status = find_group(grid, id, &group);
     if (status == CELG_OK) {
-        group->order_seq = grid->next_seq++;
+        group->order_seq = celg_internal_next_seq(grid);
     }
     return status;
 }

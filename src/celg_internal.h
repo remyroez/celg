@@ -4,9 +4,6 @@
 
 #include <celg/celg.h>
 
-/* First value above INT32_MAX; exactly representable as float. */
-#define CELG_INT32_LIMIT_F 2147483648.0f
-
 /* Slots are addressed by 1-based index. A slot keeps its generation for the
    lifetime of the grid, so slot arrays only ever grow. */
 typedef struct celg_group_slot {
@@ -15,6 +12,7 @@ typedef struct celg_group_slot {
     bool alive;
     bool visible;
     bool opaque;
+    bool seq_compacted; /* Scratch for celg_internal_next_seq. */
     int32_t layer;
     celg_rect_i32 bounds;
     celg_layout_mode layout_mode;
@@ -30,6 +28,7 @@ typedef struct celg_chunk_slot {
     bool alive;
     bool visible;
     bool interactive;
+    bool seq_compacted; /* Scratch for celg_internal_next_seq. */
     celg_group_id group;
     celg_span span;
     uint64_t order_seq;
@@ -82,6 +81,14 @@ void *celg_internal_grow(
     uint32_t *capacity,
     size_t item_size
 );
+
+/* --- Ordering (celg_grid.c) ---------------------------------------------- */
+
+/* Issues the next order_seq. After UINT64_MAX has been issued, first renumbers
+   all live groups and chunks to 1..N, keeping their relative order. Never
+   allocates. Every slot below group_used / chunk_used must be initialized, so
+   call this before claiming a new slot. */
+uint64_t celg_internal_next_seq(celg_grid *grid);
 
 /* --- Handles ------------------------------------------------------------- */
 

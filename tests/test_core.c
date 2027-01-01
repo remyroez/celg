@@ -1598,6 +1598,72 @@ static void test_random_against_reference(void)
     }
 }
 
+static uint64_t group_seq(const celg_grid *grid, celg_group_id id)
+{
+    celg_group_info info;
+    CHECK_OK(celg_group_get_info(grid, id, &info));
+    return info.order_seq;
+}
+
+static uint64_t chunk_seq(const celg_grid *grid, celg_chunk_id id)
+{
+    celg_chunk_info info;
+    CHECK_OK(celg_chunk_get_info(grid, id, &info));
+    return info.order_seq;
+}
+
+static void test_order_compaction(void)
+{
+    celg_grid *grid = make_grid(4, 4);
+    const celg_rect_i32 bounds = {0, 0, 4, 4};
+    const celg_group_id g1 = add_group(grid, bounds, 0, true);
+    const celg_chunk_id c1 = add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    const celg_chunk_id dead = add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    const celg_group_id g2 = add_group(grid, bounds, 0, true);
+    const celg_chunk_id c2 = add_chunk(grid, g1, 0, 0, 1, 1);
+    const celg_chunk_id c3 = add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    CHECK_OK(celg_chunk_destroy(grid, dead));
+    CHECK_OK(celg_chunk_bring_to_front(grid, c1));
+
+    /* Relative order is now g1 < g2 < c2 < c3 < c1. */
+    grid->next_seq = UINT64_MAX;
+    CHECK_OK(celg_group_bring_to_front(grid, g1));
+    CELG_CHECK(group_seq(grid, g1) == UINT64_MAX);
+
+    /* Compaction triggered by a create that reuses the dead slot. */
+    const celg_chunk_id c4 = add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    CELG_CHECK(group_seq(grid, g2) == 1u);
+    CELG_CHECK(chunk_seq(grid, c2) == 2u);
+    CELG_CHECK(chunk_seq(grid, c3) == 3u);
+    CELG_CHECK(chunk_seq(grid, c1) == 4u);
+    CELG_CHECK(group_seq(grid, g1) == 5u);
+    CELG_CHECK(chunk_seq(grid, c4) == 6u);
+
+    /* Compaction triggered by creates that claim never-used slots, twice, so
+       the scratch flags must have been cleared. */
+    grid->next_seq = 0u;
+    const celg_chunk_id c5 = add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    CELG_CHECK(chunk_seq(grid, c4) == 6u && chunk_seq(grid, c5) == 7u);
+    grid->next_seq = 0u;
+    const celg_group_id g3 = add_group(grid, bounds, 0, false);
+    CELG_CHECK(chunk_seq(grid, c5) == 7u && group_seq(grid, g3) == 8u);
+
+    /* Equal values (not reachable through the API): groups first, then slot. */
+    grid->chunks[c1.index - 1u].order_seq = 1u;
+    grid->chunks[c2.index - 1u].order_seq = 1u;
+    grid->next_seq = 0u;
+    CHECK_OK(celg_group_bring_to_front(grid, g3));
+    CELG_CHECK(group_seq(grid, g2) == 1u);
+    CELG_CHECK(chunk_seq(grid, c1) < chunk_seq(grid, c2) ? c1.index < c2.index
+                                                         : c2.index < c1.index);
+    CELG_CHECK(chunk_seq(grid, c1) <= 3u && chunk_seq(grid, c2) <= 3u);
+    CELG_CHECK(group_seq(grid, g3) == 9u);
+
+    CHECK_OK(celg_chunk_bring_to_front(grid, c3));
+    CELG_CHECK(chunk_seq(grid, c3) == 10u);
+    celg_grid_destroy(grid);
+}
+
 int main(void)
 {
     test_grid_create_validation();
@@ -1609,6 +1675,7 @@ int main(void)
     test_create_from_pixels();
     test_cursor();
     test_generation_rollover();
+    test_order_compaction();
     test_array_getters();
     test_allocator_accounting();
     test_pixel_to_cell();

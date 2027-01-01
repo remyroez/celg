@@ -5,6 +5,10 @@
 
 enum { CELG_INITIAL_CAPACITY = 16 };
 
+/* One below UINT32_MAX, so that 1-based inclusive uint32_t scans terminate.
+   Not an enumerator: ISO C11 limits those to the range of int. */
+#define CELG_MAX_SLOTS (UINT32_MAX - 1u)
+
 /* --- Memory --------------------------------------------------------------- */
 
 static void *default_alloc(size_t size, void *user_ctx)
@@ -54,11 +58,12 @@ void *celg_internal_grow(
     const uint32_t old_capacity = *capacity;
     uint32_t new_capacity = CELG_INITIAL_CAPACITY;
 
-    if (old_capacity == UINT32_MAX) {
+    if (old_capacity >= CELG_MAX_SLOTS) {
         return NULL;
     }
     if (old_capacity != 0u) {
-        new_capacity = old_capacity > UINT32_MAX / 2u ? UINT32_MAX : old_capacity * 2u;
+        new_capacity =
+            old_capacity > CELG_MAX_SLOTS / 2u ? CELG_MAX_SLOTS : old_capacity * 2u;
     }
     if (new_capacity > SIZE_MAX / item_size) {
         return NULL;
@@ -73,6 +78,58 @@ void *celg_internal_grow(
         *capacity = new_capacity;
     }
     return grown;
+}
+
+/* --- Ordering ------------------------------------------------------------- */
+
+/* Renumbers live order_seq values to 1..N in place. Quadratic, but runs only
+   once per 2^64 issues and cannot fail. Equal values are ordered groups first,
+   then by slot index. */
+static void compact_seqs(celg_grid *grid)
+{
+    uint64_t next = 1u;
+
+    for (;;) {
+        uint64_t *seq = NULL;
+        bool *done = NULL;
+        for (uint32_t i = 0u; i < grid->group_used; ++i) {
+            celg_group_slot *group = &grid->groups[i];
+            if (group->alive && !group->seq_compacted &&
+                (seq == NULL || group->order_seq < *seq)) {
+                seq = &group->order_seq;
+                done = &group->seq_compacted;
+            }
+        }
+        for (uint32_t i = 0u; i < grid->chunk_used; ++i) {
+            celg_chunk_slot *chunk = &grid->chunks[i];
+            if (chunk->alive && !chunk->seq_compacted &&
+                (seq == NULL || chunk->order_seq < *seq)) {
+                seq = &chunk->order_seq;
+                done = &chunk->seq_compacted;
+            }
+        }
+        if (seq == NULL) {
+            break;
+        }
+        *seq = next++;
+        *done = true;
+    }
+
+    for (uint32_t i = 0u; i < grid->group_used; ++i) {
+        grid->groups[i].seq_compacted = false;
+    }
+    for (uint32_t i = 0u; i < grid->chunk_used; ++i) {
+        grid->chunks[i].seq_compacted = false;
+    }
+    grid->next_seq = next;
+}
+
+uint64_t celg_internal_next_seq(celg_grid *grid)
+{
+    if (grid->next_seq == 0u) {
+        compact_seqs(grid);
+    }
+    return grid->next_seq++;
 }
 
 /* --- Geometry ------------------------------------------------------------- */
