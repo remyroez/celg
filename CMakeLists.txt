@@ -82,4 +82,5 @@ endif()
 
 if(CELG_BUILD_EXAMPLES)
     add_subdirectory(examples/roguelike)
+    add_subdirectory(examples/console_ui)
 endif()
