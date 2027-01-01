@@ -23,8 +23,44 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 
 * **Core Library**: Pure **C11** (`celg_` API prefix, zero external dependencies, C++-friendly headers).
 * **Samples / Demos**: **C++20**.
-* **First Milestone**: Fixed-width cell layout powering a minimal playable roguelike operable seamlessly with **both mouse and keyboard**.
-* **Detailed Design Documentation**: [`docs/architecture.md`](docs/architecture.md) (Japanese).
+* **Phase 1 (implemented)**: Fixed-width cell layout powering a minimal playable roguelike operable seamlessly with **both mouse and keyboard**.
+* **Documentation**: [Architecture](docs/architecture.md), [Phase 1 API specification](docs/spec.md), and [Phase 1 review](docs/review-phase1.md) (Japanese).
+
+### Build & Test
+
+From the repository root, enter the Nix Flake dev shell with `direnv allow` (with direnv installed and hooked into your shell) or `nix develop`. The shell provides CMake, Ninja, and the SDL3 and SDL3_ttf dependencies. With a local toolchain, use CMake and Ninja with a C11 compiler, plus a C++20 compiler and SDL dependencies when building the sample.
+
+The `debug`, `sanitize` (ASan + UBSan), and `release` presets build the core, tests, and sample. The explicit `core-only` configuration builds the C11 core and tests with the sample disabled.
+
+```sh
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug
+cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset sanitize
+cmake --preset release && cmake --build --preset release && ctest --preset release
+cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON && cmake --build build/core-only && ctest --test-dir build/core-only --output-on-failure
+```
+
+### Phase 1 Roguelike Sample
+
+After building the `debug` preset, launch the sample from the repository root.
+
+```sh
+./build/debug/examples/roguelike/celg_roguelike
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--seed N` | Use an unsigned decimal 64-bit seed. Defaults to the current time. |
+| `--font PATH` | Try the specified TrueType font first. |
+| `--bitmap` | Start with the built-in bitmap font. |
+| `--headless-smoke` | Run the sample's smoke checks without opening a window. |
+| `--screenshot FILE.bmp` | Render the initial screen to a BMP and exit. |
+| `--popup inventory\|help` | Open the specified popup in a screenshot. Use with `--screenshot`. |
+
+- **Move or attack** with the arrow keys, WASD, HJKL, or the numeric keypad. Use Y/U/B/N or keypad 7/9/1/3 for NW/NE/SW/SE. Left-click a map tile to take one step toward it or attack.
+- **Wait** with `.`, keypad 5, or Shift+W. Toggle inventory with I and help with F1, ?, or Shift+H.
+- **Menus** use the up/down movement keys to change focus. Enter, keypad Enter, or Space activates the focused item. Left-click an item or sidebar button to activate it. Esc or a click elsewhere in the grid dismisses inventory and help.
+- **Font** uses F or the `[F] Font` button to switch at runtime between SDL3_ttf and the built-in bitmap font. The sample uses the bitmap font if no TrueType font loads.
+- **Restart** with R. Quit with Q.
 
 ---
 
@@ -45,8 +81,44 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 
 * **ライブラリ本体**: **C11**（外部依存なし）
 * **サンプル実装**: **C++20**
-* **最初のマイルストーン**: 固定幅セル構成にて、**マウスでもキーボードでも遊べる簡易的なローグライク** を実装すること。
-* **設計ドキュメント**: 詳細は [`docs/architecture.md`](docs/architecture.md) を参照してください。
+* **Phase 1（実装済み）**: 固定幅セル構成で、**マウスでもキーボードでも遊べる簡易的なローグライク** を実装しました。
+* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)。
+
+### ビルドとテスト
+
+リポジトリのルートで、シェルにフック済みの direnv なら `direnv allow`、または `nix develop` で Nix Flake の開発シェルに入ります。CMake、Ninja、SDL3、SDL3_ttf は開発シェルで利用できます。ローカルのツールチェーンを使う場合は CMake、Ninja、C11 コンパイラを用意し、サンプルもビルドする場合は C++20 コンパイラと SDL の依存ライブラリを追加してください。
+
+`debug`、`sanitize`（ASan + UBSan）、`release` の各プリセットでコア・テスト・サンプルをビルドします。`core-only` はサンプルを無効にし、C11 コアとテストをビルドする明示的な構成です。
+
+```sh
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug
+cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset sanitize
+cmake --preset release && cmake --build --preset release && ctest --preset release
+cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON && cmake --build build/core-only && ctest --test-dir build/core-only --output-on-failure
+```
+
+### Phase 1 ローグライクサンプル
+
+`debug` プリセットでビルドした後、リポジトリのルートから起動します。
+
+```sh
+./build/debug/examples/roguelike/celg_roguelike
+```
+
+| オプション | 動作 |
+| --- | --- |
+| `--seed N` | 符号なし 64 ビットのシードを 10 進数で指定します。既定値は現在時刻です。 |
+| `--font PATH` | 指定した TrueType フォントを優先して読み込みます。 |
+| `--bitmap` | 内蔵ビットマップフォントで起動します。 |
+| `--headless-smoke` | ウィンドウを開かずスモークテストを実行します。 |
+| `--screenshot FILE.bmp` | 初期画面を BMP に保存して終了します。 |
+| `--popup inventory\|help` | スクリーンショットに指定のポップアップを表示します。`--screenshot` と併用します。 |
+
+- **移動・攻撃**は矢印キー、WASD、HJKL、テンキーで操作します。斜めは Y/U/B/N またはテンキーの 7/9/1/3 で北西／北東／南西／南東に対応します。マップのセルを左クリックすると、その方向へ 1 歩移動するか攻撃します。
+- **待機**は `.`、テンキーの 5、Shift+W。インベントリの開閉は I、ヘルプの開閉は F1、?、Shift+H です。
+- **メニュー**は上下移動キーで項目を選び、Enter、テンキーの Enter、Space で実行します。項目やサイドバーのボタンも左クリックで実行できます。Esc またはグリッド内のポップアップ外をクリックするとインベントリやヘルプが閉じます。
+- **フォント**は F または `[F] Font` ボタンで、SDL3_ttf と内蔵ビットマップフォントの間を実行中に切り替えます。TrueType フォントが読み込めない場合は内蔵フォントを使います。
+- **再スタート**は R、終了は Q です。
 
 ---
 

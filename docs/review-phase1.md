@@ -100,3 +100,26 @@ build/debug/strict_smoke
 ```
 
 初回の Nix 実行はキャッシュロックの権限不足により再実行した。追加の C11 構文検査のみの実行では、Nix が渡すリンカ引数が未使用警告になったため、上記のリンク・実行まで含む検査で確認した。`git diff --check` は devShell 内で Git が見つからず、通常の作業シェルで実行して通過した。
+
+## 修正対応結果
+
+`0ce8cf5` で P1-01〜P1-05 に対応した。
+
+| 指摘 | 対応 |
+| --- | --- |
+| P1-01 | `double` 精度で除算・`ceil` を行い、元のピクセル寸法を覆うことを確認するガードを追加した。 |
+| P1-02 | ピクセル座標の範囲判定に `double` 精度の半開区間を使用する。 |
+| P1-03 | スロットの上限を `CELG_MAX_SLOTS = UINT32_MAX - 1` に設定した。 |
+| P1-04 | `celg_internal_next_seq` で発番を集約し、枯渇時は相対順を保って `order_seq` をその場で再採番する。追加のメモリ確保は発生しない。 |
+| P1-05 | `float` の表現範囲を超えた場合に `inf` となり得ることを [仕様 §3.2、§4.1](spec.md) に明記した。 |
+
+Nix devShell で上記 4 構成の構成・ビルド・CTest を再実行した。`tests/test_edge_cases.c` は修正前の版から変更せず、全構成で `edge_cases` が通過した。
+
+| 構成 | 構成・ビルド | CTest | 終了コード |
+| --- | --- | --- | ---: |
+| debug | 成功 | 4/4 通過 | 0 |
+| sanitize | 成功 | 4/4 通過 | 0 |
+| release | 成功 | 4/4 通過 | 0 |
+| core-only | 成功 | 3/3 通過 | 0 |
+
+`./build/debug/examples/roguelike/celg_roguelike --headless-smoke` は 1,038 チェック、失敗 0 件、終了コード 0。
