@@ -72,6 +72,12 @@ if(CELG_BUILD_TESTS)
     target_include_directories(test_edge_cases PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     celg_configure_target(test_edge_cases)
     add_test(NAME edge_cases COMMAND test_edge_cases)
+
+    add_executable(test_phase2 tests/test_phase2.c)
+    target_link_libraries(test_phase2 PRIVATE celg)
+    target_include_directories(test_phase2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    celg_configure_target(test_phase2)
+    add_test(NAME phase2 COMMAND test_phase2)
 endif()
 
 if(CELG_BUILD_EXAMPLES)
