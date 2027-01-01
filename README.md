@@ -24,7 +24,8 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 * **Core Library**: Pure **C11** (`celg_` API prefix, zero external dependencies, C++-friendly headers).
 * **Samples / Demos**: **C++20**.
 * **Phase 1 (implemented)**: Fixed-width cell layout powering a minimal playable roguelike operable seamlessly with **both mouse and keyboard**.
-* **Documentation**: [Architecture](docs/architecture.md), [Phase 1 API specification](docs/spec.md), and [Phase 1 review](docs/review-phase1.md) (Japanese).
+* **Phase 2 (v0.2.0, implemented)** adds multi-span right-edge wrapping with `CELG_WRAP_CELL`, measured placement via `celg_measure_fn` and `celg_cursor_put_measured`, mixed-size row advancement via `celg_line_advance_mode`, and direct multi-span creation via `celg_chunk_create_spans`. Hit testing identifies the hit span, and directional navigation reports the destination span in `celg_nav_result.span_index`.
+* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–2 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), and [Phase 2 review](docs/review-phase2.md) (Japanese).
 
 ### Build & Test
 
@@ -39,7 +40,9 @@ cmake --preset release && cmake --build --preset release && ctest --preset relea
 cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON && cmake --build build/core-only && ctest --test-dir build/core-only --output-on-failure
 ```
 
-### Phase 1 Roguelike Sample
+### Roguelike Sample
+
+Phase 2 adds a word-wrapped multi-span message log that highlights the span under the mouse, a 2×2 Ogre represented by one chunk, and a two-row heading using `CELG_LINE_ADVANCE_MAX_HEIGHT`. The Help popup uses `celg_nav_move_chunk` to move focus between multi-span items.
 
 After building the `debug` preset, launch the sample from the repository root.
 
@@ -77,12 +80,13 @@ After building the `debug` preset, launch the sample from the repository root.
 * **重なりと選択優先度制御**: チャンク同士の被りやメニューウィンドウの重ね合わせに対応します。マウス選択時の優先度は設定変更可能とし、デフォルトは自然な描画順（左の大きいチャンクが右に被っても後配置の右チャンクが手前になる順序）に合わせた **後配置優先（Later Wins）** とします。
 * **グループ化とマウス／キーボード操作支援**: チャンクをグループ化してメニューや重ね合わせウィンドウを構築でき、「マウスクリック位置のセル／チャンク取得」および「選択中セル／チャンクから任意方向へ移動した際の遷移先取得」を提供します。
 
-### 言語構成・最初の目標
+### 言語構成・マイルストーン
 
 * **ライブラリ本体**: **C11**（外部依存なし）
 * **サンプル実装**: **C++20**
 * **Phase 1（実装済み）**: 固定幅セル構成で、**マウスでもキーボードでも遊べる簡易的なローグライク** を実装しました。
-* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)。
+* **Phase 2（v0.2.0、実装済み）**では、`CELG_WRAP_CELL` による右端での複数スパン折り返し、`celg_measure_fn` と `celg_cursor_put_measured` による計測配置、`celg_line_advance_mode` による高さの異なる要素の行送り、`celg_chunk_create_spans` による複数スパンの直接作成に対応しました。ヒットテストでは当たったスパンを取得でき、方向ナビゲーションでは移動先のスパンを `celg_nav_result.span_index` で取得できます。
+* **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1–2 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)、[Phase 2 レビュー](docs/review-phase2.md)。
 
 ### ビルドとテスト
 
@@ -97,7 +101,9 @@ cmake --preset release && cmake --build --preset release && ctest --preset relea
 cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON && cmake --build build/core-only && ctest --test-dir build/core-only --output-on-failure
 ```
 
-### Phase 1 ローグライクサンプル
+### ローグライクサンプル
+
+Phase 2 では、単語単位で折り返してマウス直下のスパンを強調するメッセージログ、1 チャンクで表す 2×2 セルの敵 Ogre、`CELG_LINE_ADVANCE_MAX_HEIGHT` を使う高さ 2 行の見出しを追加しました。ヘルプのポップアップでは、複数スパンの項目間を `celg_nav_move_chunk` で移動します。
 
 `debug` プリセットでビルドした後、リポジトリのルートから起動します。
 

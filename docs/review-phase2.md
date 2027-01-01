@@ -92,3 +92,24 @@ nm -g build/debug/libcelg.a | awk '$1=="U" && $2 !~ /^_celg_/ {print $2}' | sort
 grep -h '^#include' include/celg/celg.h src/* | sort -u
 grep 'celg_cursor.c"' build/debug/compile_commands.json | head -2
 ```
+
+## 修正対応結果
+
+修正コミットは `9fab6ba`（fix(core): resolve Phase 2 review findings P2-01 through P2-03）。`tests/test_phase2.c` は修正コミットでも今回の検証でも変更なし。
+
+- **P2-01** — `celg_chunk_create_spans` のスロット配列拡張を最後に移し、拡張に失敗した場合は確保済みの `user_data` とスパンバッファを解放する。
+- **P2-02** — 最初のスパンを `span_list` 内に直接格納し、単一スパンの計測配置に必要な一時割り当てを 0 回にした。
+- **P2-03** — `width_px <= available` かつ `width_px > exact_width` の場合は、浮動小数点の丸めによる超過を `int32_t` への変換前に検出し、幅を `free_cols` に制限する。
+
+Nix devShell で、4 構成の CMake 構成・ビルド・CTest がすべて終了値 0。
+
+| 構成・検証 | 結果 |
+| --- | --- |
+| `debug` | 5/5 成功 |
+| `sanitize`（ASan + UBSan） | 5/5 成功 |
+| `release` | 5/5 成功 |
+| `core-only`（サンプル無効、警告をエラー扱い） | 4/4 成功 |
+| `celg_roguelike --headless-smoke` | 2,412 チェック、失敗 0、終了値 0 |
+| `gitleaks dir --redact .` | 検出 0、終了値 0 |
+| `gitleaks git --redact --log-opts=--all .` | 20 コミットをスキャン、検出 0、終了値 0（Nix ストアの Git を使用） |
+| `git diff --check` | 出力なし、終了値 0 |
