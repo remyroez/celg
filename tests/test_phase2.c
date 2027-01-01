@@ -545,7 +545,7 @@ static size_t allocation_run(bool measured, bool full, size_t fail, bool *passed
     celg_span spans[RUN_LENGTH];
     reply rows[RUN_LENGTH];
     for (size_t i = 0; i < RUN_LENGTH; ++i) {
-        spans[i] = (celg_span){{0,(int32_t)i,1,1}, {0}, i, 1};
+        spans[i] = (celg_span){{0,(int32_t)i,1,1}, {0.0f,0.0f,0.0f,0.0f}, i, 1};
         rows[i] = (reply){i,RUN_LENGTH-i,2,2,3,1,CELG_OK};
     }
     celg_chunk_id saved = CELG_CHUNK_NONE;
@@ -832,7 +832,7 @@ static void test_reference(void)
             d.interactive = draw(&rng, 8) != 0;
             o->enabled = d.visible && d.interactive && s.desc[o->owner].visible;
             for (size_t j = 0; j < PARTS; ++j) {
-                o->spans[j] = (celg_span){random_rect(&rng), {0}, 7*j+1, j+2};
+                o->spans[j] = (celg_span){random_rect(&rng), {0.0f,0.0f,0.0f,0.0f}, 7*j+1, j+2};
             }
             OK(celg_chunk_create_spans(g, &d, o->spans, PARTS, &o->id));
         }

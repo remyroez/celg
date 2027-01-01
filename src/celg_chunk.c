@@ -633,7 +633,7 @@ celg_status celg_chunk_set_cell_rect(celg_grid *grid, celg_chunk_id id, celg_rec
 celg_status celg_chunk_set_pixel_rect(celg_grid *grid, celg_chunk_id id, celg_rect_f32 pixel_rect)
 {
     celg_chunk_slot *chunk = NULL;
-    celg_rect_i32 cell_rect;
+    celg_rect_i32 cell_rect = {0, 0, 0, 0};
     if (!valid_pixel_rect(pixel_rect)) {
         return CELG_ERR_INVALID_ARG;
     }

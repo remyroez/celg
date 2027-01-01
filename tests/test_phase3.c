@@ -173,8 +173,8 @@ static void test_pixel_chunks(void)
     d.elem_length = 2;
     celg_chunk_id id = {7,8};
     celg_span parts[] = {
-        {{0}, {3.25f,-0.5f,2.5f,1}, 7,4},
-        {{0}, {-1.25f,2,1,3.5f}, 11,3}
+        {{0,0,0,0}, {3.25f,-0.5f,2.5f,1}, 7,4},
+        {{0,0,0,0}, {-1.25f,2,1,3.5f}, 11,3}
     };
     INVALID(celg_chunk_create_pixel_spans(NULL, &d, parts, 2, &id));
     CELG_CHECK(celg_chunk_id_eq(id, CELG_CHUNK_NONE));
@@ -249,7 +249,7 @@ static void test_resize(void)
     d.user_data_size = 4;
     celg_chunk_id snap, pixel, far;
     const celg_span input[] = {
-        {{0},{3.25f,2,2,3},1,2}, {{0},{8,16,4,8},3,1}
+        {{0,0,0,0},{3.25f,2,2,3},1,2}, {{0,0,0,0},{8,16,4,8},3,1}
     };
     OK(celg_chunk_create(g, &d, &snap));
     OK(celg_chunk_create_pixel_spans(g, &d, input, 2, &pixel));
@@ -579,7 +579,7 @@ static void test_measurement(void)
     m = (measurement){.result = {0,0,0,1}};
     OK(celg_cursor_put_measured(g, &c, &d, measure, &m, &id));
     CELG_CHECK(m.first == FLT_MAX && c.pos_px.x == 0);
-    check_single(g, id, CELG_LAYOUT_PIXEL_CONTINUOUS, (celg_span){{0,0,1,1},{0},0,1});
+    check_single(g, id, CELG_LAYOUT_PIXEL_CONTINUOUS, (celg_span){{0,0,1,1},{0.0f,0.0f,0.0f,0.0f},0,1});
     celg_grid_destroy(g);
     CELG_CHECK(t.bytes == 0 && t.live == 0);
 }
@@ -790,7 +790,7 @@ static void test_hit_buffers(void)
     d.group = group_at(g, 0);
     OK(celg_group_set_opaque(g, d.group, true));
     const celg_span parts[] = {
-        {{1,2,1,1},{0},2,3}, {{1,2,2,1},{0},5,2}
+        {{1,2,1,1},{0.0f,0.0f,0.0f,0.0f},2,3}, {{1,2,2,1},{0.0f,0.0f,0.0f,0.0f},5,2}
     };
     celg_chunk_id id;
     OK(celg_chunk_create_spans(g, &d, parts, 2, &id));

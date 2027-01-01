@@ -2764,7 +2764,8 @@ static void test_pixel_chunks(void)
 
     /* Each span fits, but the bounding box does not. Bad spans come first. */
     celg_span wide[] = {
-        {.pixel_rect = {-2e10f, 0, 1, 1}}, {.pixel_rect = {2e10f, 0, 1, 1}}, {{0}, {0}, 0, 0}
+        {.pixel_rect = {-2e10f, 0, 1, 1}}, {.pixel_rect = {2e10f, 0, 1, 1}},
+        {{0, 0, 0, 0}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0}
     };
     CELG_CHECK_EQ(celg_chunk_create_pixel_spans(grid, &desc, wide, 2, &id), CELG_ERR_OUT_OF_BOUNDS);
     CELG_CHECK(celg_chunk_id_is_none(id));
