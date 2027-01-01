@@ -42,6 +42,8 @@ cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=O
 
 ## Roguelike Sample
 
+See the sample guides for architecture notes, symbols, and full controls: [English](examples/roguelike/README.md) | [日本語](examples/roguelike/README.ja.md).
+
 Phase 2 adds a word-wrapped multi-span message log that highlights the span under the mouse, a 2×2 Ogre represented by one chunk, and a two-row heading using `CELG_LINE_ADVANCE_MAX_HEIGHT`. The Help popup uses `celg_nav_move_chunk` to move focus between multi-span items.
 
 After building the `debug` preset, launch the sample from the repository root.

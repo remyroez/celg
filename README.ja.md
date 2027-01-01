@@ -38,6 +38,8 @@ cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=O
 
 ## ローグライクサンプル
 
+解説・記号一覧・詳細な操作説明はサンプルの README を参照してください：[English](examples/roguelike/README.md) | [日本語](examples/roguelike/README.ja.md)。
+
 Phase 2 では、単語単位で折り返してマウス直下のスパンを強調するメッセージログ、1 チャンクで表す 2×2 セルの敵 Ogre、`CELG_LINE_ADVANCE_MAX_HEIGHT` を使う高さ 2 行の見出しを追加しました。ヘルプのポップアップでは、複数スパンの項目間を `celg_nav_move_chunk` で移動します。
 
 `debug` プリセットでビルドした後、リポジトリのルートから起動します。
