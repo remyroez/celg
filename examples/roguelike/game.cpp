@@ -58,7 +58,15 @@ std::string item_name(const Item &item)
     return {};
 }
 
-const char *enemy_name(EnemyKind kind) { return kind == EnemyKind::Goblin ? "Goblin" : "Orc"; }
+const char *enemy_name(EnemyKind kind)
+{
+    switch (kind) {
+    case EnemyKind::Goblin: return "Goblin";
+    case EnemyKind::Orc: return "Orc";
+    case EnemyKind::Ogre: return "Ogre";
+    }
+    return "";
+}
 
 Game::Game(std::uint64_t game_seed) : seed(game_seed) { restart(); }
 
@@ -74,7 +82,8 @@ void Game::restart()
     armor.reset();
     messages.clear();
     generate_floor();
-    log("Find the stairs '>'. Escape floor " + std::to_string(kFinalFloor) + " to win.");
+    log("Find the stairs '>'. Escape floor " + std::to_string(kFinalFloor) +
+        " to win, and beware the hulking Ogre 'O' that guards every floor.");
 }
 
 Tile Game::tile(Pos p) const { return in_map(p) ? tiles_[tile_index(p)] : Tile::Wall; }
@@ -88,8 +97,55 @@ void Game::set_tile(Pos p, Tile t)
 
 const Enemy *Game::enemy_at(Pos p) const
 {
-    const auto it = std::ranges::find(enemies, p, &Enemy::pos);
+    const auto it = std::ranges::find_if(enemies, [p](const Enemy &e) { return e.covers(p); });
     return it == enemies.end() ? nullptr : &*it;
+}
+
+bool Game::fits(const Enemy &enemy, Pos at) const
+{
+    for (int y = at.y; y < at.y + enemy.size(); ++y) {
+        for (int x = at.x; x < at.x + enemy.size(); ++x) {
+            const Pos p{x, y};
+            const Enemy *other = enemy_at(p);
+            if (tile(p) != Tile::Floor || p == player || (other != nullptr && other != &enemy)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Rooms are {x, y, w, h}. The first one holds the player and is only a fallback.
+void Game::spawn_ogre(const std::vector<std::array<int, 4>> &rooms)
+{
+    Enemy ogre;
+    ogre.kind = EnemyKind::Ogre;
+    ogre.hp = 18 + 2 * floor;
+    ogre.atk = 6 + floor / 2;
+    ogre.def = 1;
+
+    std::vector<Pos> spots;
+    for (const std::size_t first : {std::size_t{1}, std::size_t{0}}) {
+        for (std::size_t i = first; i < rooms.size(); ++i) {
+            const auto [rx, ry, rw, rh] = rooms[i];
+            for (int y = ry; y + 1 < ry + rh; ++y) {
+                for (int x = rx; x + 1 < rx + rw; ++x) {
+                    ogre.pos = {x, y};
+                    if (fits(ogre, ogre.pos) && distance(ogre.nearest(player), player) > 1) {
+                        spots.push_back(ogre.pos);
+                    }
+                }
+            }
+        }
+        if (!spots.empty()) {
+            break;
+        }
+    }
+    if (!spots.empty()) {
+        ogre.pos = spots[static_cast<std::size_t>(
+            rng_.range(0, static_cast<int>(spots.size()) - 1))];
+        enemies.push_back(ogre);
+    }
 }
 
 int Game::attack() const { return kBaseAtk + (weapon ? weapon->power : 0); }
@@ -166,6 +222,12 @@ void Game::generate_floor()
         return std::nullopt;
     };
 
+    std::vector<std::array<int, 4>> areas;
+    for (const Room &room : rooms) {
+        areas.push_back({room.x, room.y, room.w, room.h});
+    }
+    spawn_ogre(areas); // Before the others, while the rooms are still empty.
+
     const int enemy_count = 3 + floor;
     for (int i = 0; i < enemy_count; ++i) {
         if (const auto p = free_spot(1)) {
@@ -201,16 +263,24 @@ bool Game::try_move(Pos target)
         return false;
     }
 
-    const auto enemy = std::ranges::find(enemies, target, &Enemy::pos);
+    const auto enemy = std::ranges::find_if(
+        enemies, [target](const Enemy &e) { return e.covers(target); });
     if (enemy != enemies.end()) {
         const int damage = std::max(1, attack() - enemy->def);
         enemy->hp -= damage;
         const std::string name = enemy_name(enemy->kind);
         if (enemy->hp <= 0) {
-            log("You kill the " + name + ".");
+            log(enemy->kind == EnemyKind::Ogre
+                    ? "You kill the Ogre. The whole floor shakes as the giant crashes down."
+                    : "You kill the " + name + ".");
             enemies.erase(enemy);
         } else {
-            log("You hit the " + name + " for " + std::to_string(damage) + ".");
+            std::string message = "You hit the " + name + " for " + std::to_string(damage) + ".";
+            if (enemy->kind == EnemyKind::Ogre) {
+                message += " The giant roars and still has " + std::to_string(enemy->hp) +
+                           " HP left to crush you with.";
+            }
+            log(std::move(message));
         }
         end_turn();
         return true;
@@ -230,7 +300,8 @@ bool Game::try_move(Pos target)
         } else {
             ++floor;
             generate_floor();
-            log("You descend to floor " + std::to_string(floor) + ".");
+            log("You descend to floor " + std::to_string(floor) +
+                ". The air grows colder, and something heavy stirs in the dark.");
         }
         return true;
     }
@@ -297,7 +368,8 @@ void Game::end_turn()
 {
     ++turns;
     for (Enemy &enemy : enemies) {
-        const int d = distance(enemy.pos, player);
+        const Pos near = enemy.nearest(player);
+        const int d = distance(near, player);
         if (d == 1) {
             const int damage = std::max(1, enemy.atk - defense());
             hp = std::max(0, hp - damage);
@@ -309,12 +381,11 @@ void Game::end_turn()
                 return;
             }
         } else if (d <= kSightRange) {
-            const int dx = sign(player.x - enemy.pos.x);
-            const int dy = sign(player.y - enemy.pos.y);
+            const int dx = sign(player.x - near.x);
+            const int dy = sign(player.y - near.y);
             for (const Pos step : {Pos{dx, dy}, Pos{dx, 0}, Pos{0, dy}}) {
                 const Pos next{enemy.pos.x + step.x, enemy.pos.y + step.y};
-                if (next != enemy.pos && next != player && tile(next) == Tile::Floor &&
-                    enemy_at(next) == nullptr) {
+                if (next != enemy.pos && fits(enemy, next)) {
                     enemy.pos = next;
                     break;
                 }

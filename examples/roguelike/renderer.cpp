@@ -144,7 +144,7 @@ void Renderer::fill(const SDL_FRect &rect, Rgb color)
     SDL_RenderFillRect(sdl_, &rect);
 }
 
-void Renderer::draw_glyph(char c, float x, float y, Rgb color, FontMode mode)
+void Renderer::draw_glyph(char c, float x, float y, float scale, Rgb color, FontMode mode)
 {
     if (c == ' ') {
         return;
@@ -152,8 +152,9 @@ void Renderer::draw_glyph(char c, float x, float y, Rgb color, FontMode mode)
     const int index = (c < kFirstGlyph || c > kLastGlyph) ? '?' - kFirstGlyph : c - kFirstGlyph;
     if (mode == FontMode::Ttf && has_ttf()) {
         const TtfGlyph &glyph = ttf_glyphs_[static_cast<std::size_t>(index)];
-        const SDL_FRect dst{x + (kCellW - glyph.w) / 2.0f, y + (kCellH - glyph.h) / 2.0f, glyph.w,
-                            glyph.h};
+        const SDL_FRect dst{x + (kCellW - glyph.w) * scale / 2.0f,
+                            y + (kCellH - glyph.h) * scale / 2.0f, glyph.w * scale,
+                            glyph.h * scale};
         SDL_SetTextureColorMod(glyph.texture.get(), color.r, color.g, color.b);
         SDL_RenderTexture(sdl_, glyph.texture.get(), nullptr, &dst);
         return;
@@ -161,7 +162,7 @@ void Renderer::draw_glyph(char c, float x, float y, Rgb color, FontMode mode)
     // Integer 2x scale of the 6x8 glyph area, centred vertically in the cell.
     const SDL_FRect src{static_cast<float>(index * 8), 0.0f, static_cast<float>(kGlyphColumns),
                         static_cast<float>(kGlyphRows)};
-    const SDL_FRect dst{x, y + 4.0f, kCellW, 16.0f};
+    const SDL_FRect dst{x, y + 4.0f * scale, kCellW * scale, 16.0f * scale};
     SDL_SetTextureColorMod(atlas_.get(), color.r, color.g, color.b);
     SDL_RenderTexture(sdl_, atlas_.get(), &src, &dst);
 }
@@ -181,25 +182,39 @@ void Renderer::draw_chunk(const celg_grid *grid, celg_chunk_id id, FontMode mode
         bg = {230, 200, 90};
         fg = {20, 20, 20};
     }
-    if ((cell.flags & kFlagHover) != 0) {
-        bg = brighten(bg, 55);
-    }
+    const bool hovered = (cell.flags & kFlagHover) != 0;
 
     std::size_t total = 0;
     check(celg_chunk_get_spans(grid, id, nullptr, 0, &total), "count spans");
     std::vector<celg_span> spans(total);
     check(celg_chunk_get_spans(grid, id, spans.data(), spans.size(), nullptr), "get spans");
 
-    std::size_t next = 0;
     const std::string_view text(cell.text);
-    for (const celg_span &span : spans) {
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        const celg_span &span = spans[i];
+        // A hovered chunk glows softly, the span under the mouse strongly.
+        Rgb span_bg = bg;
+        if (hovered) {
+            const bool exact =
+                spans.size() == 1 || static_cast<std::int32_t>(i) == cell.hover_span;
+            span_bg = brighten(bg, exact ? 60 : 24);
+        }
         const celg_rect_f32 &r = span.pixel_rect;
-        fill({r.x, r.y, r.w, r.h}, bg);
-        for (std::int32_t col = 0; col < span.cell_rect.w && next < text.size(); ++col, ++next) {
+        fill({r.x, r.y, r.w, r.h}, span_bg);
+        // Two-row spans hold double-size characters.
+        const std::int32_t scale = span.cell_rect.h;
+        const std::size_t begin = std::min(span.elem_offset, text.size());
+        const std::string_view slice = text.substr(begin, span.elem_length);
+        for (std::size_t n = 0; n < slice.size(); ++n) {
+            const std::int32_t col = static_cast<std::int32_t>(n) * scale;
+            if (col + scale > span.cell_rect.w) {
+                break; // Only a swallowed space can be left over.
+            }
             const float x = r.x + static_cast<float>(col) * kCellW;
-            draw_glyph(text[next], x, r.y, fg, mode);
+            const auto glyph_scale = static_cast<float>(scale);
+            draw_glyph(slice[n], x, r.y, glyph_scale, fg, mode);
             if ((cell.flags & kFlagBold) != 0) {
-                draw_glyph(text[next], x + 1.0f, r.y, fg, mode);
+                draw_glyph(slice[n], x + glyph_scale, r.y, glyph_scale, fg, mode);
             }
         }
     }

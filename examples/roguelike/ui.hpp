@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -17,6 +18,7 @@ inline constexpr int kGridCols = 80;
 inline constexpr int kGridRows = 30;
 inline constexpr float kCellW = 12.0f;
 inline constexpr float kCellH = 24.0f;
+inline constexpr std::size_t kTextCapacity = 160;
 
 struct Rgb {
     std::uint8_t r = 0;
@@ -40,10 +42,26 @@ struct CellData {
     std::uint8_t flags = 0;
     std::int32_t arg = -1; // Inventory index for UseItem.
     std::int32_t focus_index = -1; // Position within the open popup.
+    std::int32_t hover_span = -1; // Span under the mouse while kFlagHover is set.
     Rgb fg;
     Rgb bg;
-    char text[kGridCols + 1] = {};
+    // The elements of a chunk: spans index into this.
+    char text[kTextCapacity + 1] = {};
 };
+
+// How many of `rest`'s characters go on a row with `cols` free cells out of
+// `row_cols`. Breaks after a space; splits a word only if no row can hold it.
+std::size_t wrap_take(std::string_view rest, int cols, int row_cols);
+
+struct WrapContext {
+    int row_cols = 1;
+    bool fill_row = false; // Spans cover all free cells, not just the text.
+};
+
+// celg_measure_fn for CellData::text; `ctx` is a WrapContext.
+celg_status measure_words(const void *user_data, std::size_t user_data_size,
+                          std::size_t elem_offset, std::size_t elem_count,
+                          float available_width_px, celg_measure_result *out_result, void *ctx);
 
 // Stored in celg_group_desc::tag; the renderer derives backgrounds from it.
 enum class GroupTag : std::uint64_t { Map = 1, Sidebar = 2, Log = 3, Popup = 4 };
@@ -77,6 +95,13 @@ public:
     [[nodiscard]] celg_group_id map_group() const { return map_group_; }
     [[nodiscard]] celg_group_id popup_group() const { return popup_group_; }
     [[nodiscard]] int focus() const { return focus_; }
+    // Span of the focused item that keyboard navigation landed on.
+    [[nodiscard]] std::size_t focus_span() const { return focus_span_; }
+    [[nodiscard]] celg_group_id log_group() const { return log_group_; }
+    [[nodiscard]] celg_chunk_id heading() const { return heading_; }
+    // First row below the heading, as the cursor computed it.
+    [[nodiscard]] int heading_next_row() const { return heading_next_row_; }
+    [[nodiscard]] const std::string &span_info() const { return span_info_; }
     // Interactive popup entries, top to bottom.
     [[nodiscard]] const std::vector<celg_chunk_id> &popup_items() const { return popup_items_; }
     // Chunk of the first sidebar button or popup item with this command.
@@ -86,14 +111,18 @@ public:
     Game game;
 
 private:
-    celg_group_id add_group(celg_rect_i32 bounds, GroupTag tag, int layer);
-    celg_chunk_id add(celg_group_id group, int x, int y, int w, const CellData &data,
+    celg_group_id add_group(celg_rect_i32 bounds, GroupTag tag, int layer,
+                            celg_wrap_mode wrap = CELG_WRAP_NONE);
+    celg_chunk_id add(celg_group_id group, celg_rect_i32 rect, const CellData &data,
                       bool interactive);
+    celg_chunk_id put_wrapped(celg_cursor &cursor, celg_group_id group, const CellData &data,
+                              WrapContext context);
     void label(celg_group_id group, int x, int y, std::string_view text, Rgb fg);
     void build_map();
     void build_sidebar();
     void build_log();
     void build_popup();
+    void apply_hover();
     void open(Popup popup);
     void run(Command command, int arg);
     void move(celg_dir dir);
@@ -105,10 +134,18 @@ private:
     FontMode font_;
     bool ttf_available_;
     int focus_ = 0;
+    std::size_t focus_span_ = 0;
+    std::size_t hovered_span_ = 0;
+    int heading_next_row_ = 0;
+    int span_info_row_ = 0;
+    std::string span_info_;
     float mouse_x_ = -1.0f;
     float mouse_y_ = -1.0f;
     celg_group_id map_group_{};
     celg_group_id popup_group_{};
+    celg_group_id log_group_{};
+    celg_group_id sidebar_group_{};
+    celg_chunk_id heading_{};
     celg_chunk_id hovered_{};
     std::vector<celg_chunk_id> buttons_;
     std::vector<celg_chunk_id> popup_items_;
