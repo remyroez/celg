@@ -319,7 +319,7 @@ celg_status celg_grid_get_groups(
   * 予約値 `CELG_LAYOUT_PIXEL_CONTINUOUS` または `CELG_WRAP_CELL` は Phase 1 では `CELG_ERR_UNSUPPORTED`。
   * それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
 * `celg_group_create`:
-  * 単調増加シーケンス `order_seq` を発番する。失敗時、`out_id != NULL` なら `CELG_GROUP_NONE` を書き込む。
+  * 単調増加シーケンス `order_seq` を発番する。`out_id == NULL` を許容する（ID を保持しない配置を許可）。失敗時、`out_id != NULL` なら `CELG_GROUP_NONE` を書き込む。
 * `celg_group_destroy`:
   * 所属する全チャンクも破棄し、グループおよび各チャンクスロットの `generation` をインクリメントする。
   * 無効ハンドル時は `CELG_ERR_INVALID_HANDLE`。
@@ -333,6 +333,7 @@ celg_status celg_grid_get_groups(
   * `out_ids == NULL && capacity == 0` の場合、件数照会のみ行い `out_total != NULL` なら総数を書き込んで `CELG_OK` を返す。
   * `out_ids != NULL && capacity < total` の場合、先頭 `capacity` 件を書き込み、`out_total != NULL` なら総数を書き込んで `CELG_ERR_BUFFER_TOO_SMALL` を返す。
   * `out_ids != NULL && capacity >= total` の場合、全件を書き込み、`out_total != NULL` なら総数を書き込んで `CELG_OK` を返す。
+  * 列挙順はスロット番号順とし、スロット再利用後は作成順・描画順と一致しない（順序が必要な場合はホスト側で `layer` / `order_seq` を基準に整列する）。
 
 ---
 
@@ -460,7 +461,7 @@ celg_status celg_group_get_chunks(
 * `celg_chunk_user_data` / `celg_chunk_user_data_mut`:
   * `grid == NULL` または無効な `id` の場合は `NULL` を返し、`out_size != NULL` なら `0` を格納する。
 * `celg_chunk_create` / `celg_chunk_create_from_pixels` 失敗時:
-  * `out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
+  * `out_id == NULL` を許容する（`celg_cursor_put_cells` のみ `out_id` 必須）。失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
 * `celg_group_chunk_count`:
   * `grid == NULL` または無効な `group` の場合は `0` を返す。
 * `celg_group_get_chunks`:
@@ -678,7 +679,7 @@ celg_status celg_nav_move_from_cell(
   2. `chunk.visible == true && chunk.interactive == true`。
   3. 明示グループに所属している場合、`group.visible == true`。
   4. `scope == CELG_NAV_SCOPE_GROUP` で対象グループが非 `NONE` の場合、そのグループに所属していること。
-  5. `options->filter != NULL` の場合、`options->filter(grid, candidate_id, options->filter_ctx) == true`。
+  5. `options->filter != NULL` の場合、`options->filter(grid, candidate_id, options->filter_ctx) == true`（`filter` は副作用のない純粋な判定関数を前提とし、呼び出し順序および回数は未規定とする。暫定最良候補を上回り得る候補にのみ呼ばれる場合がある）。
   6. `options->respect_occlusion == true` の場合、候補の `cell_rect` とグリッド `[0, 0, cols, rows)` の交差領域内に、少なくとも 1 セル「`celg_hit_test_cell` が `CELG_HIT_CHUNK` かつその候補チャンク自身を返すセル」が存在すること。
 * 候補選定アルゴリズム（すべて `int64_t` で計算しオーバーフローを防止）:
   * 候補の 2 倍整数中心座標 `cand_cx2 = 2 * r.x + r.w`, `cand_cy2 = 2 * r.y + r.h`。

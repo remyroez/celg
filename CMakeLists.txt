@@ -36,9 +36,22 @@ function(celg_configure_target target)
     endif()
 endfunction()
 
-add_library(celg STATIC src/celg_stub.c)
+add_library(celg STATIC
+    src/celg_chunk.c
+    src/celg_cursor.c
+    src/celg_grid.c
+    src/celg_group.c
+    src/celg_hit.c
+    src/celg_nav.c)
 target_include_directories(celg PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 celg_configure_target(celg)
+
+# <math.h> lives in a separate library on Linux and some other Unixes.
+find_library(CELG_MATH_LIB m)
+mark_as_advanced(CELG_MATH_LIB)
+if(CELG_MATH_LIB)
+    target_link_libraries(celg PRIVATE "${CELG_MATH_LIB}")
+endif()
 
 if(CELG_BUILD_TESTS)
     enable_testing()
@@ -46,6 +59,13 @@ if(CELG_BUILD_TESTS)
     target_link_libraries(test_smoke PRIVATE celg)
     celg_configure_target(test_smoke)
     add_test(NAME smoke COMMAND test_smoke)
+
+    add_executable(test_core tests/test_core.c)
+    target_link_libraries(test_core PRIVATE celg)
+    # White-box access to slots, for generation rollover.
+    target_include_directories(test_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    celg_configure_target(test_core)
+    add_test(NAME core COMMAND test_core)
 endif()
 
 if(CELG_BUILD_EXAMPLES)

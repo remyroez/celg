@@ -1,0 +1,271 @@
+#include "celg_internal.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+enum { CELG_INITIAL_CAPACITY = 16 };
+
+/* --- Memory --------------------------------------------------------------- */
+
+static void *default_alloc(size_t size, void *user_ctx)
+{
+    (void)user_ctx;
+    return malloc(size);
+}
+
+static void *default_realloc(void *ptr, size_t old_size, size_t new_size, void *user_ctx)
+{
+    (void)old_size;
+    (void)user_ctx;
+    return realloc(ptr, new_size);
+}
+
+static void default_free(void *ptr, size_t size, void *user_ctx)
+{
+    (void)size;
+    (void)user_ctx;
+    free(ptr);
+}
+
+static bool resolve_allocator(const celg_allocator *in, celg_allocator *out)
+{
+    const bool has_alloc = in->alloc != NULL;
+    const bool has_realloc = in->realloc != NULL;
+    const bool has_free = in->free != NULL;
+
+    if (has_alloc != has_realloc || has_alloc != has_free) {
+        return false;
+    }
+    if (has_alloc) {
+        *out = *in;
+    } else {
+        *out = (celg_allocator){default_alloc, default_realloc, default_free, NULL};
+    }
+    return true;
+}
+
+void *celg_internal_grow(
+    const celg_allocator *allocator,
+    void *items,
+    uint32_t *capacity,
+    size_t item_size
+)
+{
+    const uint32_t old_capacity = *capacity;
+    uint32_t new_capacity = CELG_INITIAL_CAPACITY;
+
+    if (old_capacity == UINT32_MAX) {
+        return NULL;
+    }
+    if (old_capacity != 0u) {
+        new_capacity = old_capacity > UINT32_MAX / 2u ? UINT32_MAX : old_capacity * 2u;
+    }
+    if (new_capacity > SIZE_MAX / item_size) {
+        return NULL;
+    }
+
+    const size_t new_size = (size_t)new_capacity * item_size;
+    void *grown = old_capacity == 0u
+        ? allocator->alloc(new_size, allocator->user_ctx)
+        : allocator->realloc(
+              items, (size_t)old_capacity * item_size, new_size, allocator->user_ctx);
+    if (grown != NULL) {
+        *capacity = new_capacity;
+    }
+    return grown;
+}
+
+/* --- Geometry ------------------------------------------------------------- */
+
+celg_rect_f32 celg_internal_pixel_rect(const celg_grid *grid, celg_rect_i32 rect)
+{
+    celg_rect_f32 out = {
+        (float)rect.x * grid->cell_w,
+        (float)rect.y * grid->cell_h,
+        (float)rect.w * grid->cell_w,
+        (float)rect.h * grid->cell_h
+    };
+    return out;
+}
+
+celg_rect_i32 celg_internal_effective_bounds(const celg_grid *grid, celg_rect_i32 bounds)
+{
+    if (bounds.w == 0 && bounds.h == 0) {
+        bounds = (celg_rect_i32){0, 0, grid->cols, grid->rows};
+    }
+    return bounds;
+}
+
+bool celg_internal_clip_to_grid(const celg_grid *grid, celg_rect_i32 rect, celg_rect_i32 *out_rect)
+{
+    const int64_t right = (int64_t)rect.x + rect.w;
+    const int64_t bottom = (int64_t)rect.y + rect.h;
+    const int64_t x0 = rect.x > 0 ? rect.x : 0;
+    const int64_t y0 = rect.y > 0 ? rect.y : 0;
+    const int64_t x1 = right < grid->cols ? right : grid->cols;
+    const int64_t y1 = bottom < grid->rows ? bottom : grid->rows;
+
+    if (x0 >= x1 || y0 >= y1) {
+        return false;
+    }
+    *out_rect = (celg_rect_i32){
+        (int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)
+    };
+    return true;
+}
+
+/* --- Grid ----------------------------------------------------------------- */
+
+static bool valid_dimensions(int32_t cols, int32_t rows, float cell_w, float cell_h)
+{
+    return cols > 0 && rows > 0 &&
+           isfinite(cell_w) && cell_w > 0.0f &&
+           isfinite(cell_h) && cell_h > 0.0f;
+}
+
+static bool valid_policy(celg_overlap_policy policy)
+{
+    return policy == CELG_OVERLAP_LATER_WINS || policy == CELG_OVERLAP_EARLIER_WINS;
+}
+
+celg_grid_config celg_grid_config_default(void)
+{
+    celg_grid_config config = {
+        .cols = 80,
+        .rows = 24,
+        .cell_w = 16.0f,
+        .cell_h = 16.0f,
+        .overlap_policy = CELG_OVERLAP_LATER_WINS,
+        .allocator = {NULL, NULL, NULL, NULL}
+    };
+    return config;
+}
+
+celg_status celg_grid_create(const celg_grid_config *config, celg_grid **out_grid)
+{
+    celg_allocator allocator;
+
+    if (out_grid == NULL) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    *out_grid = NULL;
+    if (config == NULL ||
+        !valid_dimensions(config->cols, config->rows, config->cell_w, config->cell_h) ||
+        !valid_policy(config->overlap_policy) ||
+        !resolve_allocator(&config->allocator, &allocator)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+
+    celg_grid *grid = allocator.alloc(sizeof *grid, allocator.user_ctx);
+    if (grid == NULL) {
+        return CELG_ERR_OUT_OF_MEMORY;
+    }
+    *grid = (celg_grid){
+        .cols = config->cols,
+        .rows = config->rows,
+        .cell_w = config->cell_w,
+        .cell_h = config->cell_h,
+        .overlap_policy = config->overlap_policy,
+        .allocator = allocator,
+        .next_seq = 1u
+    };
+    *out_grid = grid;
+    return CELG_OK;
+}
+
+void celg_grid_destroy(celg_grid *grid)
+{
+    if (grid == NULL) {
+        return;
+    }
+    celg_grid_clear(grid);
+
+    /* The grid itself lives in this allocator, so copy it out first. */
+    const celg_allocator allocator = grid->allocator;
+    if (grid->chunks != NULL) {
+        allocator.free(
+            grid->chunks, (size_t)grid->chunk_capacity * sizeof *grid->chunks, allocator.user_ctx);
+    }
+    if (grid->groups != NULL) {
+        allocator.free(
+            grid->groups, (size_t)grid->group_capacity * sizeof *grid->groups, allocator.user_ctx);
+    }
+    allocator.free(grid, sizeof *grid, allocator.user_ctx);
+}
+
+void celg_grid_clear(celg_grid *grid)
+{
+    if (grid == NULL) {
+        return;
+    }
+    /* Chunks first, so each group is already empty when it is destroyed. Going
+       backwards makes the lowest indices the first to be reused. */
+    for (uint32_t i = grid->chunk_used; i > 0u; --i) {
+        if (grid->chunks[i - 1u].alive) {
+            celg_internal_release_chunk(grid, i);
+        }
+    }
+    for (uint32_t i = grid->group_used; i > 0u; --i) {
+        if (grid->groups[i - 1u].alive) {
+            (void)celg_group_destroy(grid, celg_internal_group_id(grid, i));
+        }
+    }
+}
+
+celg_status celg_grid_resize(
+    celg_grid *grid,
+    int32_t cols,
+    int32_t rows,
+    float cell_w,
+    float cell_h
+)
+{
+    if (grid == NULL || !valid_dimensions(cols, rows, cell_w, cell_h)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    grid->cols = cols;
+    grid->rows = rows;
+    grid->cell_w = cell_w;
+    grid->cell_h = cell_h;
+    for (uint32_t i = 0u; i < grid->chunk_used; ++i) {
+        celg_chunk_slot *chunk = &grid->chunks[i];
+        if (chunk->alive) {
+            chunk->span.pixel_rect = celg_internal_pixel_rect(grid, chunk->span.cell_rect);
+        }
+    }
+    return CELG_OK;
+}
+
+celg_status celg_grid_get_metrics(const celg_grid *grid, celg_grid_metrics *out_metrics)
+{
+    if (grid == NULL || out_metrics == NULL) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    *out_metrics = (celg_grid_metrics){
+        .cols = grid->cols,
+        .rows = grid->rows,
+        .cell_w = grid->cell_w,
+        .cell_h = grid->cell_h,
+        .total_width_px = (float)grid->cols * grid->cell_w,
+        .total_height_px = (float)grid->rows * grid->cell_h
+    };
+    return CELG_OK;
+}
+
+celg_status celg_grid_set_overlap_policy(celg_grid *grid, celg_overlap_policy policy)
+{
+    if (grid == NULL || !valid_policy(policy)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    grid->overlap_policy = policy;
+    return CELG_OK;
+}
+
+celg_status celg_grid_get_overlap_policy(const celg_grid *grid, celg_overlap_policy *out_policy)
+{
+    if (grid == NULL || out_policy == NULL) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    *out_policy = grid->overlap_policy;
+    return CELG_OK;
+}
