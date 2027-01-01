@@ -1,6 +1,6 @@
-# celg Phase 1 詳細 API・データ構造仕様書
+# celg Phase 1〜2 詳細 API・データ構造仕様書
 
-本ドキュメントは、描画非依存のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ **`celg`（Cell Grid）** の **Phase 1** における詳細 API・データ構造・挙動契約を定義します。
+本ドキュメントは、描画非依存のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ **`celg`（Cell Grid）** の **Phase 1〜2（v0.2.0）** における詳細 API・データ構造・挙動契約を定義します。
 
 設計コンセプト・責務境界については [`architecture.md`](architecture.md) を参照してください。本仕様書と実装に差異が生じた場合は、実際のコード・ビルド・テスト結果を正として同期更新します。
 
@@ -18,7 +18,7 @@
   * セル座標は整数 `int32_t`、ピクセル座標は `float`。
   * 矩形 `(x, y, w, h)` は半開区間 `[x, x + w) × [y, y + h)` を表す。
 * **バージョン定数**:
-  * `CELG_VERSION_MAJOR = 0`, `CELG_VERSION_MINOR = 1`, `CELG_VERSION_PATCH = 0`
+  * `CELG_VERSION_MAJOR = 0`, `CELG_VERSION_MINOR = 2`, `CELG_VERSION_PATCH = 0`
 * **スレッド安全性**:
   * 異なる `celg_grid` インスタンス同士は独立して並列操作可能（グローバル状態を持たないため）。
   * 同一 `celg_grid` インスタンスに対する書き込みは呼び出し側で排他制御すること。読み取り専用 API（`const celg_grid *`）同士の同時呼び出しは安全。
@@ -116,13 +116,18 @@ typedef struct celg_allocator {
 ```c
 typedef enum celg_layout_mode {
     CELG_LAYOUT_CELL_SNAP = 0,
-    CELG_LAYOUT_PIXEL_CONTINUOUS = 1 /* Phase 3 予約: Phase 1 では CELG_ERR_UNSUPPORTED */
+    CELG_LAYOUT_PIXEL_CONTINUOUS = 1 /* Phase 3 予約: CELG_ERR_UNSUPPORTED */
 } celg_layout_mode;
 
 typedef enum celg_wrap_mode {
     CELG_WRAP_NONE = 0,
-    CELG_WRAP_CELL = 1 /* Phase 2 予約: Phase 1 では CELG_ERR_UNSUPPORTED */
+    CELG_WRAP_CELL = 1 /* Phase 2: セル境界での右端折り返し */
 } celg_wrap_mode;
+
+typedef enum celg_line_advance_mode {
+    CELG_LINE_ADVANCE_MAX_HEIGHT = 0, /* デフォルト: 行内最大占有セル高さを自動追跡 */
+    CELG_LINE_ADVANCE_FIXED = 1       /* 常に cursor.line_height 分だけ進める */
+} celg_line_advance_mode;
 
 typedef enum celg_overlap_policy {
     CELG_OVERLAP_LATER_WINS = 0,  /* デフォルト: 後配置優先 */
@@ -185,9 +190,9 @@ typedef struct celg_span {
 } celg_span;
 ```
 
-* Phase 1 では 1 チャンク = 1 スパン（`span_count == 1`）を常に保持する。
+* Phase 2 では 1 チャンクが 1 個以上のスパン（`span_count >= 1`）を保持する。
 * `pixel_rect` は `{ cell_rect.x * cell_w, cell_rect.y * cell_h, cell_rect.w * cell_w, cell_rect.h * cell_h }`。
-* 極端なセル寸法（`FLT_MAX` など）で `cell_rect.w * cell_w` 等の積が `float` の範囲を超える場合、Phase 1 では `pixel_rect` の値が `inf` になることがある。
+* 極端なセル寸法（`FLT_MAX` など）で `cell_rect.w * cell_w` 等の積が `float` の範囲を超える場合、`pixel_rect` の値が `inf` になることがある。
 
 ---
 
@@ -240,8 +245,8 @@ celg_status celg_grid_get_overlap_policy(const celg_grid *grid, celg_overlap_pol
   * `cols <= 0 || rows <= 0 || !(cell_w > 0.0f) || !(cell_h > 0.0f)` または `cell_w` / `cell_h` が NaN・Inf の場合は `CELG_ERR_INVALID_ARG`。
   * `celg_grid_create` で `overlap_policy` が未定義値、または `allocator` が部分指定の場合も `CELG_ERR_INVALID_ARG`。
   * `celg_grid_create` が失敗した場合、`out_grid != NULL` であれば `*out_grid = NULL` を書き込む。
-  * `celg_grid_resize` は既存グループおよびチャンクを破棄せず、`cell_w` / `cell_h` 変更に応じて全チャンクの `span[0].pixel_rect` を再計算する。
-  * 正の有限値であればセル寸法に上限は設けない。`cols * cell_w` / `rows * cell_h` が `float` の範囲を超える場合（`cell_w = FLT_MAX` など）、Phase 1 では `total_width_px` / `total_height_px` が `inf` になることがある。`cell_rect` との積である `pixel_rect` も同様（§3.2）。
+  * `celg_grid_resize` は既存グループおよびチャンクを破棄せず、`cell_w` / `cell_h` 変更に応じて全チャンクの全 `celg_span` の `pixel_rect` を再計算する。
+  * 正の有限値であればセル寸法に上限は設けない。`cols * cell_w` / `rows * cell_h` が `float` の範囲を超える場合（`cell_w = FLT_MAX` など）、`total_width_px` / `total_height_px` が `inf` になることがある。`cell_rect` との積である `pixel_rect` も同様（§3.2）。
 * `celg_grid_destroy(NULL)` および `celg_grid_clear(NULL)` は安全な no-op。
 * `celg_grid_clear`:
   * 全グループ・全チャンクを破棄し、`user_data` 等の確保済みメモリを解放する。
@@ -298,6 +303,7 @@ celg_status celg_group_set_bounds(celg_grid *grid, celg_group_id id, celg_rect_i
 celg_status celg_group_set_layer(celg_grid *grid, celg_group_id id, int32_t layer);
 celg_status celg_group_set_visible(celg_grid *grid, celg_group_id id, bool visible);
 celg_status celg_group_set_opaque(celg_grid *grid, celg_group_id id, bool opaque);
+celg_status celg_group_set_wrap_mode(celg_grid *grid, celg_group_id id, celg_wrap_mode wrap_mode);
 celg_status celg_group_bring_to_front(celg_grid *grid, celg_group_id id);
 
 size_t celg_grid_group_count(const celg_grid *grid);
@@ -318,8 +324,9 @@ celg_status celg_grid_get_groups(
   * `bounds.w < 0 || bounds.h < 0`、または片方のみ `0`（`w == 0 && h > 0` や `w > 0 && h == 0`）は `CELG_ERR_INVALID_ARG`。
   * `bounds.w > 0 && bounds.h > 0` の場合、`effective_bounds` は `bounds` とそのまま一致させる。グリッド外への一部はみ出しは許容する（ヒット判定・ナビゲーションのスコープ矩形はグリッド `[0, 0, cols, rows)` との交差で評価する）。
 * `layout_mode` / `wrap_mode`:
-  * 予約値 `CELG_LAYOUT_PIXEL_CONTINUOUS` または `CELG_WRAP_CELL` は Phase 1 では `CELG_ERR_UNSUPPORTED`。
-  * それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
+  * `layout_mode`: `CELG_LAYOUT_CELL_SNAP` のみ対応。予約値 `CELG_LAYOUT_PIXEL_CONTINUOUS` は Phase 3 予約のため `CELG_ERR_UNSUPPORTED`、それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
+  * `wrap_mode`: Phase 2 で `CELG_WRAP_NONE` および `CELG_WRAP_CELL` の双方を受理する。それ以外の未定義列挙値は `CELG_ERR_INVALID_ARG`。
+  * `celg_group_set_wrap_mode`: 有効なグループに対して `CELG_WRAP_NONE` / `CELG_WRAP_CELL` を更新する（未定義値は `CELG_ERR_INVALID_ARG`、無効ハンドルは `CELG_ERR_INVALID_HANDLE`）。
 * `celg_group_create`:
   * 単調増加シーケンス `order_seq` を発番する。`out_id == NULL` を許容する（ID を保持しない配置を許可）。失敗時、`out_id != NULL` なら `CELG_GROUP_NONE` を書き込む。
 * スロット数の上限:
@@ -384,6 +391,13 @@ celg_status celg_chunk_create_from_pixels(
     const celg_chunk_desc *desc,
     float width_px,
     float height_px,
+    celg_chunk_id *out_id
+);
+celg_status celg_chunk_create_spans(
+    celg_grid *grid,
+    const celg_chunk_desc *desc,
+    const celg_span *spans,
+    size_t span_count,
     celg_chunk_id *out_id
 );
 celg_status celg_chunk_destroy(celg_grid *grid, celg_chunk_id id);
@@ -468,6 +482,14 @@ celg_status celg_group_get_chunks(
   * `celg_chunk_set_user_data` は、新規バッファ確保（`user_data_size > 0` のとき）および内容コピーに成功してから旧バッファを破棄・差し替える。失敗時（`CELG_ERR_INVALID_ARG` / `CELG_ERR_OUT_OF_MEMORY` 等）は既存の `user_data` およびサイズを一切破壊しない。
 * `celg_chunk_user_data` / `celg_chunk_user_data_mut`:
   * `grid == NULL` または無効な `id` の場合は `NULL` を返し、`out_size != NULL` なら `0` を格納する。
+* `celg_chunk_create_spans`:
+  * `spans == NULL || span_count == 0`、または各 `spans[i].cell_rect.w <= 0 || spans[i].cell_rect.h <= 0` は `CELG_ERR_INVALID_ARG`。
+  * `out_id == NULL` を許容する（失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む）。
+  * Phase 2（`CELG_LAYOUT_CELL_SNAP`）では、各スパンの `pixel_rect` は `spans[i].cell_rect` と `(cell_w, cell_h)` からコア側で再算出して格納する。
+  * `celg_chunk_info.span_count` は実スパン数（`>= 1`）、`celg_chunk_info.cell_rect` は全スパンの外接セル矩形（`int64_t` で計算し、外接幅または高さが `INT32_MAX` を超える場合は `CELG_ERR_OUT_OF_BOUNDS` として作成を拒否する）。`celg_chunk_info.pixel_rect` は外接 `cell_rect` から算出する。
+  * 単一スパン（`span_count == 1`）はチャンクスロット内にインライン保持して追加確保を行わず、`span_count > 1` の場合のみグリッドのアロケータで動的確保する。
+* `celg_chunk_set_cell_rect`:
+  * 複数スパンを持つチャンクに対しても使用可能とし、先頭スパンの `elem_offset` / `elem_length` を維持した単一スパン（`span_count = 1`）へリセットして、動的確保していたスパン配列を解放する。
 * `celg_chunk_create` / `celg_chunk_create_from_pixels` 失敗時:
   * `out_id == NULL` を許容する（`celg_cursor_put_cells` のみ `out_id` 必須）。失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
 * `celg_group_chunk_count`:
@@ -480,13 +502,17 @@ celg_status celg_group_get_chunks(
   * チャンクの `order_seq` を新しい単調増加値に更新する。
 * スロット数の上限（`UINT32_MAX - 1`）と `order_seq` 枯渇時の再採番は §5.1 と同じ規則に従う。
 
-### 6.2 カーソル配置ヘルパー（`celg_cursor`）
+### 6.2 カーソル配置・計測折り返し API（`celg_cursor`）
 
 ```c
 typedef struct celg_cursor {
     celg_cell_pos origin;
     celg_cell_pos pos;
     int32_t line_height;
+    int32_t current_line_height;
+    celg_rect_i32 bounds;
+    celg_wrap_mode wrap_mode;
+    celg_line_advance_mode advance_mode;
 } celg_cursor;
 
 celg_status celg_cursor_init(
@@ -494,6 +520,18 @@ celg_status celg_cursor_init(
     int32_t origin_x,
     int32_t origin_y,
     int32_t line_height
+);
+celg_status celg_cursor_init_in_group(
+    const celg_grid *grid,
+    celg_group_id group,
+    int32_t line_height,
+    celg_cursor *out_cursor
+);
+celg_status celg_cursor_set_bounds(celg_cursor *cursor, celg_rect_i32 bounds);
+celg_status celg_cursor_set_wrap_mode(celg_cursor *cursor, celg_wrap_mode wrap_mode);
+celg_status celg_cursor_set_line_advance_mode(
+    celg_cursor *cursor,
+    celg_line_advance_mode mode
 );
 celg_status celg_cursor_newline(celg_cursor *cursor);
 celg_status celg_cursor_put_cells(
@@ -504,11 +542,51 @@ celg_status celg_cursor_put_cells(
     int32_t cell_h,
     celg_chunk_id *out_id
 );
+celg_status celg_cursor_put_measured(
+    celg_grid *grid,
+    celg_cursor *cursor,
+    const celg_chunk_desc *desc,
+    celg_measure_fn measure,
+    void *measure_ctx,
+    celg_chunk_id *out_id
+);
 ```
 
-* `celg_cursor_init`: `cursor == NULL` または `line_height <= 0` は `CELG_ERR_INVALID_ARG`。`pos` は `origin` と同値に初期化される。
-* `celg_cursor_newline`: `cursor == NULL` は `CELG_ERR_INVALID_ARG`。`pos.y + line_height` が `int32_t` 範囲を超える場合は状態を変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos.x = origin.x; pos.y += line_height;`。
-* `celg_cursor_put_cells`: `grid == NULL || cursor == NULL || desc == NULL || out_id == NULL` または `cell_w <= 0 || cell_h <= 0` は `CELG_ERR_INVALID_ARG`。`cursor->pos` を左上セル位置、`(cell_w, cell_h)` をサイズとしてチャンクを作成する。成功時のみ `cursor->pos.x += cell_w` へ進める（`int32_t` オーバーフロー時はチャンク生成前に `CELG_ERR_OUT_OF_BOUNDS` を返す）。`cursor->line_height` は自動変更しない。
+* `celg_cursor_init`:
+  * `cursor == NULL` または `line_height <= 0` は `CELG_ERR_INVALID_ARG`。
+  * `origin = pos = {origin_x, origin_y}`, `line_height = line_height`, `current_line_height = 0`, `bounds = {0, 0, 0, 0}`（無制限）, `wrap_mode = CELG_WRAP_NONE`, `advance_mode = CELG_LINE_ADVANCE_MAX_HEIGHT`。
+* `celg_cursor_init_in_group`:
+  * `grid == NULL || out_cursor == NULL` または `line_height <= 0` は `CELG_ERR_INVALID_ARG`。
+  * `celg_group_id_is_none(group)` の場合はグリッド全体 `[0, 0, cols, rows)` と `CELG_WRAP_NONE` で初期化する。
+  * 非 `NONE` で無効な `group` の場合は `CELG_ERR_INVALID_HANDLE`。有効な場合はそのグループの `effective_bounds` と `wrap_mode`（`origin = pos = {effective_bounds.x, effective_bounds.y}`）で初期化する。`advance_mode = CELG_LINE_ADVANCE_MAX_HEIGHT`。
+* `celg_cursor_set_bounds`:
+  * `bounds.w == 0 && bounds.h == 0` は無制限扱い。`bounds.w < 0 || bounds.h < 0` または片方のみ `0` は `CELG_ERR_INVALID_ARG`。
+* `celg_cursor_set_wrap_mode` / `celg_cursor_set_line_advance_mode`:
+  * `cursor == NULL` または未定義列挙値は `CELG_ERR_INVALID_ARG`。
+* `celg_cursor_newline`:
+  * `cursor == NULL` は `CELG_ERR_INVALID_ARG`。
+  * `advance_mode == CELG_LINE_ADVANCE_MAX_HEIGHT` のとき `step = max(cursor->line_height, cursor->current_line_height)`、`CELG_LINE_ADVANCE_FIXED` のとき `step = cursor->line_height`。
+  * `pos.y + step` が `int32_t` 範囲を超える場合は状態を変更せず `CELG_ERR_OUT_OF_BOUNDS`。
+  * 成功時 `pos.x = origin.x; pos.y += step; current_line_height = 0;`。
+* `celg_cursor_put_cells`:
+  * `grid == NULL || cursor == NULL || desc == NULL || out_id == NULL` または `cell_w <= 0 || cell_h <= 0`、不正な `cursor` 設定（`wrap_mode` / `advance_mode` / `bounds`）は `CELG_ERR_INVALID_ARG`。
+  * `wrap_mode == CELG_WRAP_CELL` のとき、実効折り返し領域（`cursor->bounds`、無制限なら所属グループ `effective_bounds`、未所属ならグリッド全体 `[0, 0, cols, rows)`）に対して `region_right = (int64_t)region.x + region.w` を求め、`pos.x >= region_right` または（行途中 `pos.x > origin.x` で `(int64_t)pos.x + cell_w > region_right`）なら仮想改行してから配置する（行頭で `cell_w > region.w` の場合は分割不可要素としてそのまま配置）。
+  * `pos.x + cell_w` が `int32_t` を超える場合、または自動改行時の `pos.y + step` が `int32_t` 範囲を超える場合はチャンク生成前・カーソル変更前に `CELG_ERR_OUT_OF_BOUNDS`。
+  * 成功時のみ `cursor->pos` を更新し（`pos.x += cell_w`）、`current_line_height = max(current_line_height, cell_h)` を反映する。`cursor->line_height` 自体は自動変更しない。
+* `celg_cursor_put_measured`:
+  * `out_id == NULL` を許容する（失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む）。
+  * `grid == NULL || cursor == NULL || desc == NULL || measure == NULL || desc->elem_length == 0`、`elem_offset + elem_length` の `size_t` オーバーフロー、不正な `cursor` 設定は `CELG_ERR_INVALID_ARG`。
+  * 無効な `desc->group` は `CELG_ERR_INVALID_HANDLE`。
+  * **トランザクション性（強い例外安全性）**: 仮想カーソル上で全 `Span` の計測・スパン配列構築・`user_data` コピー・スロット確保を完了してから一括コミットし `*cursor` を更新する。途中失敗時は `grid` と `*cursor` を一切変更せず、一時メモリをすべて解放する。
+  * 計測ループ（`cur_off = desc->elem_offset`, `rem = desc->elem_length`、`rem > 0` の間継続）:
+    * `CELG_WRAP_NONE` のとき `available_width_px = INFINITY` を渡す。
+    * `CELG_WRAP_CELL` のとき実効折り返し領域の残り列数 `rem_cols = region_right - sim.pos.x` を算出し、`rem_cols <= 0` なら自動改行して再評価。`available_width_px = min((double)rem_cols * (double)cell_w, (double)FLT_MAX)` を渡す。
+    * `measure(desc->user_data, desc->user_data_size, cur_off, rem, available_width_px, &mr, measure_ctx)` を呼び、非 `CELG_OK` が返った場合はそのステータスをそのまま返す。
+    * `!isfinite(mr.width_px) || mr.width_px < 0.0f || !isfinite(mr.height_px) || mr.height_px < 0.0f || mr.elem_count > rem` は `CELG_ERR_INVALID_ARG`。
+    * `mr.elem_count == 0` の場合: 行途中（`sim.pos.x > sim.origin.x`）なら自動改行して再計測、行頭（`sim.pos.x == sim.origin.x`）なら `CELG_ERR_OUT_OF_BOUNDS` で安全中断する。
+    * `double` 精度切り上げ（§6.1 カバレッジ保護付き）で `(cells_w, cells_h)` を算出する。`CELG_WRAP_CELL` で行途中かつ `cells_w > rem_cols` の場合は配置せず自動改行して再計測する（行頭ならそのまま配置許容）。
+    * `Span`（`cell_rect = {sim.pos.x, sim.pos.y, cells_w, cells_h}`, `elem_offset = cur_off`, `elem_length = mr.elem_count`）を追加し、`sim.pos.x += cells_w`、`sim.current_line_height = max(sim.current_line_height, cells_h)`、`cur_off += mr.elem_count`、`rem -= mr.elem_count` と進める。
+    * `CELG_WRAP_CELL` かつ `rem > 0` の場合は現在行分が完了したため、自動改行してから次行先頭で残り要素を継続計測する。
 
 ---
 
@@ -586,7 +664,10 @@ celg_status celg_hit_test_cell_all(
    * これにより、同 `layer` 上で前面グループの不透明余白が背面グループのチャンクへの貫通を確実に遮断できる。
 3. **同一明示グループ内の種別**: `CELG_HIT_CHUNK` を `CELG_HIT_GROUP_BACKGROUND` より優先する。
 4. **同一明示グループ内のチャンク同士**: `chunk.order_seq` を `overlap_policy`（`LATER_WINS` は大きい方が優先、`EARLIER_WINS` は小さい方が優先）で比較する。
-5. **最終タイブレーク**: 候補の `chunk.index`（不透明背景は `0`）の降順。
+5. **同一チャンク内の複数スパン同士**: `span_index` を `overlap_policy`（`LATER_WINS` は大きい方が優先、`EARLIER_WINS` は小さい方が優先）で比較する。
+6. **最終タイブレーク**: 候補の `chunk.index`（不透明背景は `0`）の降順。
+
+* 複数スパンを持つチャンクでは、全 `Span` を個別にヒット判定し、命中した `Span` の `span_index`、`elem_offset`、`elem_length` を `celg_hit_result` に格納する（`celg_hit_test_cell_all` でも該当する全 `Span` を優先度降順で返す）。
 
 ### 7.3 `celg_hit_test_cell_all`
 
@@ -623,6 +704,7 @@ typedef struct celg_nav_result {
     celg_hit_kind hit;
     celg_group_id group;
     celg_chunk_id chunk;
+    size_t span_index;
 } celg_nav_result;
 
 celg_status celg_dir_delta(celg_dir dir, int32_t *out_dx, int32_t *out_dy);
@@ -671,7 +753,7 @@ celg_status celg_nav_move_from_cell(
 * スコープ矩形外の場合:
   * `wrap == false` なら `found = false`, `wrapped = false` で `CELG_OK`。
   * `wrap == true` なら各軸で正の剰余を用いてスコープ矩形内へ折り返す（例: `rx = rect.x + (((nx - rect.x) % rect.w) + rect.w) % rect.w`、`int64_t` で計算）し、`wrapped = true` とする。
-* 移動先セルが確定したら `celg_hit_test_cell` を実行し、`out_result->found = true`, `cell`, `hit`, `group`, `chunk` を設定して `CELG_OK` を返す。
+* 移動先セルが確定したら `celg_hit_test_cell` を実行し、`out_result->found = true`, `cell`, `hit`, `group`, `chunk`, `span_index` を設定して `CELG_OK` を返す（チャンク以外は `span_index = 0`）。
 
 ### 8.3 チャンク空間フォーカスジャンプ（`celg_nav_move_chunk` / `celg_nav_move_from_cell`）
 
@@ -691,37 +773,38 @@ celg_status celg_nav_move_from_cell(
   3. 明示グループに所属している場合、`group.visible == true`。
   4. `scope == CELG_NAV_SCOPE_GROUP` で対象グループが非 `NONE` の場合、そのグループに所属していること。
   5. `options->filter != NULL` の場合、`options->filter(grid, candidate_id, options->filter_ctx) == true`（`filter` は副作用のない純粋な判定関数を前提とし、呼び出し順序および回数は未規定とする。暫定最良候補を上回り得る候補にのみ呼ばれる場合がある）。
-  6. `options->respect_occlusion == true` の場合、候補の `cell_rect` とグリッド `[0, 0, cols, rows)` の交差領域内に、少なくとも 1 セル「`celg_hit_test_cell` が `CELG_HIT_CHUNK` かつその候補チャンク自身を返すセル」が存在すること。
+  6. `options->respect_occlusion == true` の場合、候補の**全 `Span` のうち少なくとも 1 つの `Span`**について、その `cell_rect` とグリッド `[0, 0, cols, rows)` の交差領域内に「`celg_hit_test_cell` が `CELG_HIT_CHUNK` かつその候補チャンク自身を返すセル」が少なくとも 1 セル存在すること（遮蔽者側の複数 `Span` チャンクも各 `Span` 単位で正確に遮蔽判定する）。
 * 候補選定アルゴリズム（すべて `int64_t` で計算しオーバーフローを防止）:
-  * 候補の 2 倍整数中心座標 `cand_cx2 = 2 * r.x + r.w`, `cand_cy2 = 2 * r.y + r.h`。
+  * 起点の全 `Span`（`move_from_cell` は 1×1 セル矩形 `[from_cell.x, from_cell.y, 1, 1]` の 1 個）× 候補の全 `Span` のペアをすべて評価し、最良の `(tier, score)` を持つ候補・該当スパンを選定する。
+  * 各ペアの起点スパンを `origin`、候補スパンを `r` とし、候補の 2 倍整数中心座標 `cand_cx2 = 2 * r.x + r.w`, `cand_cy2 = 2 * r.y + r.h`、起点の 2 倍整数中心座標 `origin_cx2 = 2 * origin.x + origin.w`, `origin_cy2 = 2 * origin.y + origin.h` を用いて差分を算出する。
   * 差分ベクトル `vx = cand_cx2 - origin_cx2`, `vy = cand_cy2 - origin_cy2`。
-  * 進行方向射影 `primary = vx * dx + vy * dy`（`primary <= 0` の候補は対象外）。
+  * 進行方向射影 `primary = vx * dx + vy * dy`（`primary <= 0` のペアは対象外）。
   * 直交成分 `perp = vx * (-dy) + vy * dx`。
   * 2 段階優先度（Tier 0 が Tier 1 より常に優先）:
     * **Tier 0（理想コーン内）**:
-      * 軸平行 4 方向（N/E/S/W）: 起点矩形（`move_from_cell` なら 1×1 セル矩形 `[from_cell.x, from_cell.y, 1, 1]`）と候補矩形が直交軸で重なっていること（`overlap_ortho`: 横方向移動なら Y 区間が重なる、縦方向移動なら X 区間が重なる）。
+      * 軸平行 4 方向（N/E/S/W）: 起点スパン矩形と候補スパン矩形が直交軸で重なっていること（`overlap_ortho`: 横方向移動なら Y 区間が重なる、縦方向移動なら X 区間が重なる）。
       * 斜め 4 方向（NE/SE/SW/NW）: `vx * dx > 0 && vy * dy > 0`（厳密象限内）。
-    * **Tier 1（一般半空間）**: Tier 0 以外で `primary > 0` を満たす候補。
+    * **Tier 1（一般半空間）**: Tier 0 以外で `primary > 0` を満たすペア。
   * 同 Tier 内のスコア（小さいほど優先）:
     * `score = primary * primary + 4 * perp * perp`（ただし `int64_t` 上限に近い極端座標で乗算がオーバーフローしないよう、飽和計算または 64bit×64bit 安全比較を用いること）。
   * 完全同点時の決定論的タイブレーク:
     1. グリッドの `overlap_policy` に従う `chunk.order_seq`（`LATER_WINS` なら大きい方、`EARLIER_WINS` なら小さい方）。
     2. `chunk.index` 昇順。
+    3. 同一チャンク内の `span_index` 昇順。
 * ラップ処理（`options->wrap == true`）:
-  * 通常の起点で候補が見つからなかった場合、スコープ矩形 `[sx, sy, sw, sh]`（`ALL` なら `[0, 0, cols, rows)`、`GROUP` なら実効交差矩形。空なら探索終了）のサイズだけ起点を逆方向へシフトした仮想起点 `(origin_cx2 - 2 * dx * sw, origin_cy2 - 2 * dy * sh)` を用いて、同じ候補条件（除外チャンク自身を除く）・Tier/スコア基準で再探索する。
-  * 仮想起点探索で候補が見つかった場合、`out_result->wrapped = true` とする。なお仮想起点探索時の Tier 0（直交軸重なり）は元の起点矩形の直交座標を基準に判定する。
+  * 通常の起点で候補が見つからなかった場合、スコープ矩形 `[sx, sy, sw, sh]`（`ALL` なら `[0, 0, cols, rows)`、`GROUP` なら実効交差矩形。空なら探索終了）のサイズだけ各起点スパンの中心を逆方向へシフトした仮想起点 `(origin_cx2 - 2 * dx * sw, origin_cy2 - 2 * dy * sh)` を用いて、同じ候補条件（除外チャンク自身を除く）・Tier/スコア基準で再探索する。
+  * 仮想起点探索で候補が見つかった場合、`out_result->wrapped = true` とする。なお仮想起点探索時の Tier 0（直交軸重なり）は元の起点スパン矩形の直交座標を基準に判定する。
 * 出力 `out_result`:
-  * 見つかった場合: `found = true`, `wrapped`（通常 `false` / ラップ `true`）, `cell = {r.x, r.y}`, `hit = CELG_HIT_CHUNK`, `group = candidate.group`, `chunk = candidate.id`。
+  * 見つかった場合: `found = true`, `wrapped`（通常 `false` / ラップ `true`）, `cell = {best_span.x, best_span.y}`, `hit = CELG_HIT_CHUNK`, `group = candidate.group`, `chunk = candidate.id`, `span_index = best_span_index`。
   * 見つからなかった場合: `found = false`, `wrapped = false`, `hit = CELG_HIT_NONE`, 他はゼロ／`NONE`。
 
 ---
 
-## 9. Phase 2 / Phase 3 拡張方針
+## 9. Phase 3 拡張方針
 
-Phase 1 で公開ヘッダに組み込まれた受け皿を活用し、後方互換を保ったまま以下を拡張する。
+Phase 1〜2 で公開ヘッダに組み込まれた受け皿を活用し、後方互換を保ったまま以下を拡張する。
 
-* **Phase 2（複数 Span 折り返し・異サイズ要素）**:
-  * `CELG_WRAP_CELL` を有効化し、`celg_measure_fn` コールバックと右端折り返しによる複数 `celg_span`（`elem_offset` / `elem_length` 付き）の生成を追加する。
-  * `celg_chunk_get_spans` / `celg_hit_result.span_index` / `elem_offset` / `elem_length` のインターフェースはそのまま維持される。
+* **Phase 2（実装対象・本仕様 v0.2.0）**:
+  * `CELG_WRAP_CELL`、`celg_measure_fn`、`celg_cursor_put_measured`、`celg_chunk_create_spans`、`celg_line_advance_mode`、複数 `Span` のヒットテスト・遮蔽・方向ナビゲーション対応。
 * **Phase 3（ピクセル連続配置・重なり高度化）**:
   * `CELG_LAYOUT_PIXEL_CONTINUOUS` を有効化し、サブセル・ピクセル連続配置からの占有セル逆算と `pixel_rect` 精度のヒット判定を追加する。
