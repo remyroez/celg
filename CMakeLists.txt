@@ -78,6 +78,12 @@ if(CELG_BUILD_TESTS)
     target_include_directories(test_phase2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     celg_configure_target(test_phase2)
     add_test(NAME phase2 COMMAND test_phase2)
+
+    add_executable(test_phase3 tests/test_phase3.c)
+    target_link_libraries(test_phase3 PRIVATE celg)
+    target_include_directories(test_phase3 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    celg_configure_target(test_phase3)
+    add_test(NAME phase3 COMMAND test_phase3)
 endif()
 
 if(CELG_BUILD_EXAMPLES)
