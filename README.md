@@ -87,8 +87,8 @@ After building the `debug` preset, launch from the repository root.
 | `--modal` | Open the modal dialog in the screenshot. Use with `--screenshot`. |
 | `--cells` | Show the cell overlay in the screenshot. Use with `--screenshot`. |
 
-- Move focus with the arrow keys, `W`/`S`/`D`, `H`/`J`/`K`/`L`, or `Shift+A`. Use `Left`, `H`, or `Shift+A` to move left and `A` to cycle line advance modes. Activate the focused item with `Enter` or `Space`.
-- Press `O` to toggle the cell overlay, `P` to switch the grid overlap policy, `M` to toggle the modal dialog, and `F` to switch between TrueType and bitmap fonts. Press `R` to reset, `Esc` to close the dialog, and `Q` to quit.
+- Move focus with the arrow keys, `W`/`A`/`S`/`D`, or `H`/`J`/`K`/`L`. Activate the focused item with `Enter` or `Space`.
+- Press `O` to toggle the cell overlay, `P` to switch the grid overlap policy, `V` to cycle line advance modes, `M` to toggle the modal dialog, and `F` to switch between TrueType and bitmap fonts. Press `R` to reset, `Esc` to close the dialog, and `Q` to quit.
 - Hover over a chunk to highlight it and update the inspector. Click a window to bring it to the front (behind the others with `Grid: Earlier`) and click a button, tag, or box to activate it. Drag a title bar to move the window in cell increments below the toolbar.
 - The overlay shows each span's occupied cells in cyan and its pixel rectangle in a yellow outline.
 

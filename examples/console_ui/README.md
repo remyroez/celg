@@ -40,7 +40,7 @@ The grid is **80 × 32** cells of `12 × 24` px (logical `960 × 768`, letterbox
 ## `celg` v0.3.0 features showcased
 
 * `celg_cursor_init_pixels` + `celg_cursor_put_measured` with real proportional widths and `advance_x_px`.
-* All three `celg_line_advance_mode` values: switch with `A` and watch the rows below the large heading.
+* All three `celg_line_advance_mode` values: switch with `V` and watch the rows below the large heading.
 * Pixel-exact `celg_hit_test_pixel` versus cell-based `celg_hit_test_cell_all`.
 * Grid and per-group overlap policies, `z_order`, `celg_group_bring_to_front`.
 * Modal groups and `celg_nav_move_chunk` focus navigation.
@@ -86,18 +86,18 @@ If none loads, the sample uses the bitmap font.
 
 | Action | Keys |
 | --- | --- |
-| Move focus | Arrow keys, `W` `S` `D`, `H` `J` `K` `L`, `Shift+A` |
+| Move focus | Arrow keys, `W` `A` `S` `D`, `H` `J` `K` `L` |
 | Activate focused button, tag or box | `Enter`, `Space` |
 | Toggle cell overlay | `O` |
 | Toggle grid overlap policy | `P` |
-| Cycle line advance mode | `A` |
+| Cycle line advance mode | `V` |
 | Open / close modal dialog | `M` |
 | Toggle TTF / bitmap font | `F` |
 | Reset windows, policies, modal, advance mode and counters | `R` |
 | Close modal dialog | `Esc` |
 | Quit | `Q` or close the window |
 
-`A` is the advance mode shortcut, so it does not move focus left as `WASD` would suggest; use `Left`, `H` or `Shift+A`. The shortcuts keep working while the dialog is open.
+The shortcuts keep working while the dialog is open.
 
 ### Mouse
 

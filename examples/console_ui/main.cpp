@@ -96,16 +96,10 @@ int screenshot(const Options &options)
 // Returns false to quit.
 bool handle_key(App &app, const SDL_KeyboardEvent &key)
 {
-    const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
-    // A is the advance mode shortcut, so only Shift+A moves left.
-    if (shift && key.key == SDLK_A) {
-        app.move_focus(CELG_DIR_W);
-        return true;
-    }
     switch (key.key) {
     case SDLK_UP: case SDLK_W: case SDLK_K: app.move_focus(CELG_DIR_N); break;
     case SDLK_DOWN: case SDLK_S: case SDLK_J: app.move_focus(CELG_DIR_S); break;
-    case SDLK_LEFT: case SDLK_H: app.move_focus(CELG_DIR_W); break;
+    case SDLK_LEFT: case SDLK_A: case SDLK_H: app.move_focus(CELG_DIR_W); break;
     case SDLK_RIGHT: case SDLK_D: case SDLK_L: app.move_focus(CELG_DIR_E); break;
     default: break;
     }
@@ -116,7 +110,7 @@ bool handle_key(App &app, const SDL_KeyboardEvent &key)
     case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: app.activate(); break;
     case SDLK_O: app.run(Command::ToggleCells); break;
     case SDLK_P: app.run(Command::TogglePolicy); break;
-    case SDLK_A: app.run(Command::CycleAdvance); break;
+    case SDLK_V: app.run(Command::CycleAdvance); break;
     case SDLK_M: app.run(Command::ToggleModal); break;
     case SDLK_F: app.run(Command::ToggleFont); break;
     case SDLK_R: app.run(Command::Reset); break;

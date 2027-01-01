@@ -261,7 +261,7 @@ void App::build_toolbar()
         {Command::ToggleCells, 13, show_cells_ ? "[O] Cells: ON" : "[O] Cells: OFF"},
         {Command::TogglePolicy, 14,
          policy == CELG_OVERLAP_LATER_WINS ? "[P] Grid: Later" : "[P] Grid: Earlier"},
-        {Command::CycleAdvance, 15, format("[A] Advance: %s", kAdvanceNames[advance_])},
+        {Command::CycleAdvance, 15, format("[V] Advance: %s", kAdvanceNames[advance_])},
         {Command::ToggleModal, 9, "[M] Modal"},
         {Command::ToggleFont, 12, fonts_.bitmap() ? "[F] Font: BMP" : "[F] Font: TTF"},
         {Command::Reset, 9, "[R] Reset"},
@@ -273,7 +273,7 @@ void App::build_toolbar()
         x += b.width + 1;
     }
     CellData hint = data_of(key::kNone, Command::None,
-                            "Arrows/WSD/HJKL: focus   Enter/Space: activate   Drag title bars   "
+                            "Arrows/WASD/HJKL: focus   Enter/Space: activate   Drag title bars   "
                             "Esc: close dialog   Q: quit");
     hint.size = 13;
     hint.fg = {150, 160, 180};
@@ -351,7 +351,7 @@ void App::build_console()
 
     put(text(key::kNote,
              "Small print wraps too: widths differ per glyph (ill. vs MWM), rows advance by the "
-             "mode chosen with [A], and cells are only derived from the pixels.",
+             "mode chosen with [V], and cells are only derived from the pixels.",
              12, {170, 200, 170}),
         true);
     newline();

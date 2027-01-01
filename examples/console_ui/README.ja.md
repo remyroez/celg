@@ -40,7 +40,7 @@
 ## 紹介している `celg` v0.3.0 の機能
 
 * `celg_cursor_init_pixels` と `celg_cursor_put_measured` による実測のプロポーショナル幅と `advance_x_px`。
-* `celg_line_advance_mode` の 3 モード全部。`A` で切り替えると、大きな見出しより下の行位置が変わります。
+* `celg_line_advance_mode` の 3 モード全部。`V` で切り替えると、大きな見出しより下の行位置が変わります。
 * ピクセル精度の `celg_hit_test_pixel` と、セル単位の `celg_hit_test_cell_all` の違い。
 * グリッドとグループの重なり方針、`z_order`、`celg_group_bring_to_front`。
 * モーダルグループと `celg_nav_move_chunk` によるフォーカス移動。
@@ -86,18 +86,18 @@ cmake --preset debug && cmake --build --preset debug && ctest --preset debug
 
 | 操作 | キー |
 | --- | --- |
-| フォーカス移動 | 矢印キー、`W` `S` `D`、`H` `J` `K` `L`、`Shift+A` |
+| フォーカス移動 | 矢印キー、`W` `A` `S` `D`、`H` `J` `K` `L` |
 | フォーカス中のボタン・タグ・ボックスを実行 | `Enter`、`Space` |
 | セルのオーバーレイ切り替え | `O` |
 | グリッドの重なり方針切り替え | `P` |
-| 行送りモード切り替え | `A` |
+| 行送りモード切り替え | `V` |
 | モーダルダイアログの開閉 | `M` |
 | TTF / ビットマップフォント切り替え | `F` |
 | ウィンドウ・方針・モーダル・行送り・カウンタの初期化 | `R` |
 | モーダルダイアログを閉じる | `Esc` |
 | 終了 | `Q` またはウィンドウを閉じる |
 
-`A` は行送りモードのショートカットのため、`WASD` の左移動には使えません。左移動は `←`、`H`、`Shift+A` です。ダイアログ表示中もショートカットは使えます。
+ダイアログ表示中もショートカットは使えます。
 
 ### マウス
 
