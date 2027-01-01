@@ -4,7 +4,12 @@
 
 #include <SDL3/SDL_main.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -121,6 +126,82 @@ bool handle_key(App &app, const SDL_KeyboardEvent &key)
     return true;
 }
 
+// Returns false to quit.
+bool handle_event(App &app, SDL_Renderer *sdl, SDL_Event &event)
+{
+    SDL_ConvertEventToRenderCoordinates(sdl, &event);
+    if (event.type == SDL_EVENT_QUIT) {
+        return false;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+        return handle_key(app, event.key);
+    }
+    if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        app.pointer_move(event.motion.x, event.motion.y);
+    } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+               event.button.button == SDL_BUTTON_LEFT) {
+        app.pointer_down(event.button.x, event.button.y);
+    } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+               event.button.button == SDL_BUTTON_LEFT) {
+        app.pointer_up();
+    } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        app.pointer_up();
+    }
+    return true;
+}
+
+#ifdef __EMSCRIPTEN__
+
+// Lives for as long as the page: the browser owns the main loop.
+struct WebState {
+    SDL_Renderer *sdl = nullptr;
+    Fonts fonts;
+    std::optional<App> app;
+    std::optional<Renderer> renderer;
+};
+
+void frame_step(void *arg)
+{
+    WebState &state = *static_cast<WebState *>(arg);
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        // There is nothing to quit to in a browser, so Q is ignored.
+        static_cast<void>(handle_event(*state.app, state.sdl, event));
+    }
+    state.renderer->draw(*state.app);
+    SDL_RenderPresent(state.sdl);
+}
+
+int play(const Options &options)
+{
+    // Take keys only while the canvas has focus, leaving the rest of the page usable.
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
+    SDL_Window *window = nullptr;
+    SDL_Renderer *sdl = nullptr;
+    if (!SDL_Init(SDL_INIT_VIDEO) ||
+        !SDL_CreateWindowAndRenderer("celg console UI", kWidth, kHeight, SDL_WINDOW_RESIZABLE,
+                                     &window, &sdl) ||
+        !SDL_SetRenderLogicalPresentation(sdl, kWidth, kHeight,
+                                          SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+        std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+        return 1;
+    }
+    auto state = std::make_unique<WebState>();
+    state->sdl = sdl;
+    if (TTF_Init()) {
+        state->fonts.load(options.font);
+    }
+    state->fonts.use_bitmap(options.bitmap);
+    state->app.emplace(state->fonts);
+    state->renderer.emplace(sdl, state->fonts);
+    std::printf("font %s\n",
+                state->fonts.has_ttf() ? state->fonts.path().c_str() : "built-in bitmap");
+    emscripten_set_main_loop_arg(frame_step, state.release(), 0, true);
+    return 0;
+}
+
+#else
+
 int play(const Options &options)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -155,22 +236,7 @@ int play(const Options &options)
                 break;
             }
             do {
-                SDL_ConvertEventToRenderCoordinates(sdl, &event);
-                if (event.type == SDL_EVENT_QUIT) {
-                    running = false;
-                } else if (event.type == SDL_EVENT_KEY_DOWN) {
-                    running = handle_key(app, event.key) && running;
-                } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
-                    app.pointer_move(event.motion.x, event.motion.y);
-                } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                           event.button.button == SDL_BUTTON_LEFT) {
-                    app.pointer_down(event.button.x, event.button.y);
-                } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
-                           event.button.button == SDL_BUTTON_LEFT) {
-                    app.pointer_up();
-                } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-                    app.pointer_up();
-                }
+                running = handle_event(app, sdl, event) && running;
             } while (SDL_PollEvent(&event));
         }
     }
@@ -185,6 +251,8 @@ int play(const Options &options)
     SDL_Quit();
     return result;
 }
+
+#endif
 
 } // namespace
 

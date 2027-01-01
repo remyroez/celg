@@ -27,6 +27,12 @@
           ];
           CELG_DEFAULT_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
         };
+        web = pkgs.mkShell {
+          nativeBuildInputs = with pkgs; [ emscripten cmake ninja python3 ];
+          buildInputs = with pkgs; [ dejavu_fonts ];
+          CELG_WEB_MONO_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
+          CELG_WEB_PROP_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf";
+        };
       });
   };
 }

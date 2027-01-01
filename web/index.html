@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>celg (Cell Grid) · Web Demos</title>
+<meta name="description" content="celg v0.3.0: a pure C11 cell grid library for game UIs. Play the samples in your browser.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <span>celg v0.3.0</span>
+  <nav>
+    <a href="https://github.com/remyroez/celg">GitHub</a>
+    <span class="lang" role="group" aria-label="Language">
+      <button type="button" data-set-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-set-lang="ja" aria-pressed="false">日本語</button>
+    </span>
+  </nav>
+</header>
+<main>
+  <h1>celg (Cell Grid)</h1>
+  <p class="subtitle" lang="en">A renderer-independent cell grid library for game UIs, written in pure C11. Try the C++20 samples right in your browser.</p>
+  <p class="subtitle" lang="ja">描画に依存しない、純粋な C11 製のゲーム UI 向けセルグリッドライブラリです。C++20 のサンプルをブラウザーでそのまま試せます。</p>
+
+  <div class="cards">
+    <a class="panel card" href="./roguelike/">
+      <strong>Roguelike</strong>
+      <p lang="en">Descend five floors of a dungeon. Wrapped multi-span log, 2×2 enemies, opaque popups and grid navigation.</p>
+      <p lang="ja">5 階層のダンジョンを攻略します。折り返すマルチスパンのログ、2×2 の大型敵、不透明ポップアップ、グリッド上の移動。</p>
+      <span class="go" lang="en">Play →</span>
+      <span class="go" lang="ja">遊ぶ →</span>
+    </a>
+    <a class="panel card" href="./console_ui/">
+      <strong>Console UI</strong>
+      <p lang="en">A retro multi-window console. Proportional text, draggable windows, a modal dialog and a live hit-test inspector.</p>
+      <p lang="ja">レトロなマルチウィンドウコンソールです。プロポーショナル文字、ドラッグ可能なウィンドウ、モーダルダイアログ、ヒットテストのライブ表示。</p>
+      <span class="go" lang="en">Open →</span>
+      <span class="go" lang="ja">開く →</span>
+    </a>
+  </div>
+
+  <section class="panel">
+    <h2><span lang="en">Features</span><span lang="ja">特徴</span></h2>
+    <ul lang="en">
+      <li>Pure ISO C11 core with no external dependencies; drawing is entirely yours.</li>
+      <li>Chunks, groups, layers and z-order with configurable overlap priority.</li>
+      <li>Wrapped multi-span text and pixel-continuous layout with your own measure function.</li>
+      <li>Cell and pixel hit-testing, modal groups and directional focus navigation.</li>
+    </ul>
+    <ul lang="ja">
+      <li>外部依存のない純粋な ISO C11 コア。描画は利用側が自由に実装できます。</li>
+      <li>チャンク、グループ、レイヤー、z オーダーと、重なりの優先順位の設定。</li>
+      <li>折り返すマルチスパンテキストと、独自の計測関数によるピクセル連続レイアウト。</li>
+      <li>セル単位・ピクセル単位のヒットテスト、モーダルグループ、方向キーによるフォーカス移動。</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2><span lang="en">Quick controls</span><span lang="ja">基本操作</span></h2>
+    <dl class="keys">
+      <dt>Arrows / WASD / HJKL</dt>
+      <dd><span lang="en">Move (roguelike) or move focus (console UI)</span><span lang="ja">移動（ローグライク）／フォーカス移動（コンソール UI）</span></dd>
+      <dt>Enter / Space</dt>
+      <dd><span lang="en">Activate</span><span lang="ja">決定</span></dd>
+      <dt>F</dt>
+      <dd><span lang="en">Switch between TTF and bitmap fonts</span><span lang="ja">TTF とビットマップフォントの切り替え</span></dd>
+      <dt>R</dt>
+      <dd><span lang="en">Restart or reset</span><span lang="ja">リスタート／リセット</span></dd>
+      <dt lang="en">Mouse</dt>
+      <dt lang="ja">マウス</dt>
+      <dd><span lang="en">Hover to inspect, click to act</span><span lang="ja">ホバーで情報表示、クリックで操作</span></dd>
+    </dl>
+  </section>
+
+  <footer>
+    <a href="https://github.com/remyroez/celg">GitHub</a> ·
+    <a href="https://github.com/remyroez/celg/blob/main/LICENSE">MIT License</a> ·
+    <a href="./LICENSES-FONTS.txt"><span lang="en">Font licenses (DejaVu)</span><span lang="ja">フォントライセンス（DejaVu）</span></a>
+  </footer>
+</main>
+<script>
+  (() => {
+    const buttons = document.querySelectorAll('[data-set-lang]');
+    const apply = (lang) => {
+      document.documentElement.lang = lang;
+      buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.setLang === lang)));
+    };
+    buttons.forEach((b) => b.addEventListener('click', () => {
+      apply(b.dataset.setLang);
+      try { localStorage.setItem('celg-lang', b.dataset.setLang); } catch { /* storage blocked */ }
+    }));
+    try {
+      if (localStorage.getItem('celg-lang') === 'ja') apply('ja');
+    } catch { /* storage blocked */ }
+  })();
+</script>
+</body>
+</html>

@@ -115,6 +115,9 @@ bool Renderer::load_ttf(const std::string &cli_path)
 {
     const char *candidates[] = {
         cli_path.empty() ? nullptr : cli_path.c_str(),
+#ifdef __EMSCRIPTEN__
+        "/fonts/DejaVuSansMono.ttf", // Preloaded into the virtual file system.
+#endif
         std::getenv("CELG_FONT_PATH"),
         std::getenv("CELG_DEFAULT_FONT"),
         "/System/Library/Fonts/Menlo.ttc",

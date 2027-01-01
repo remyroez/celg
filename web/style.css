@@ -1,0 +1,121 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0d10;
+  --panel: #12161c;
+  --line: #2a323d;
+  --text: #d6dde6;
+  --dim: #8793a1;
+  --green: #7fe08a;
+  --amber: #e6c85a;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.6 var(--mono);
+}
+
+a { color: var(--green); text-underline-offset: 3px; }
+a:hover { color: var(--amber); }
+
+main { max-width: 994px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { margin: 0; color: var(--amber); font-size: 1.6rem; }
+h2 { margin: 0 0 8px; font-size: 1.05rem; color: var(--green); }
+h2::before { content: "> "; color: var(--dim); }
+.subtitle { margin: 4px 0 20px; color: var(--dim); }
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.bar nav { display: flex; flex-wrap: wrap; gap: 16px; }
+
+.panel {
+  margin-top: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* The border sits on the wrapper: a bordered canvas would skew mouse coordinates. */
+.screen {
+  position: relative;
+  width: 100%;
+  max-width: calc(var(--w) * 1px + 2px);
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  background: #000;
+}
+/* SDL writes inline sizes on the canvas; these keep it responsive. */
+.screen canvas {
+  display: block;
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: var(--w) / var(--h);
+  outline: none;
+  touch-action: none;
+}
+.screen:focus-within { border-color: var(--green); }
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--green);
+  background: #000;
+}
+.hint { margin: 8px 0 0; text-align: center; color: var(--dim); font-size: 0.85rem; }
+
+.keys {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 2px 20px;
+  margin: 0;
+}
+.keys dt { color: var(--amber); }
+.keys dd { margin: 0; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+.card { display: block; margin-top: 0; text-decoration: none; color: var(--text); }
+.card:hover, .card:focus-visible { border-color: var(--green); color: var(--text); }
+.card strong { color: var(--amber); font-size: 1.15rem; }
+.card p { margin: 8px 0; }
+.card .go { color: var(--green); }
+
+.lang button {
+  font: inherit;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.lang button[aria-pressed="true"] { color: var(--bg); background: var(--green); }
+
+html[lang="en"] [lang="ja"], html[lang="ja"] [lang="en"]:not(html) { display: none; }
+html[lang="ja"] body {
+  font-family: var(--mono), "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo;
+}
+
+footer { margin-top: 32px; color: var(--dim); font-size: 0.85rem; }
+
+@media (max-width: 520px) {
+  .keys { grid-template-columns: 1fr; }
+  .keys dd { margin-bottom: 6px; }
+}
