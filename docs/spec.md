@@ -115,6 +115,7 @@ typedef struct celg_allocator {
 * `alloc`, `realloc`, `free` の **すべてが `NULL`** の場合、標準の `malloc` / `realloc` / `free` を使用する（`user_ctx` は無視）。
 * 一部の関数ポインタのみ `NULL`（部分的指定）の場合は `CELG_ERR_INVALID_ARG` を返す。
 * カスタムアロケータの契約:
+  * `alloc` / `realloc` / `free` の実行中は、別名経由も含め、処理中のグリッドへの再入を全面禁止する（読み取り・変更・破棄すべて）。再確保や破棄の途中では内部状態が不整合になり、解放済み領域を参照するおそれがある。
   * `alloc` / `realloc` が返すポインタは `_Alignof(max_align_t)` 以上のアライメントを満たすこと。
   * コア側は新規確保に `alloc` を使い（`realloc(NULL, ...)` を呼ばない）、`realloc` および `free` には常に直前の割当と一致する `old_size` / `size` を渡す。
   * 要素数計算では必ずサイズオーバーフローを検証し、オーバーフロー時は `CELG_ERR_OUT_OF_MEMORY`（または引数不正なら `CELG_ERR_INVALID_ARG`）を返す。
@@ -197,6 +198,8 @@ typedef celg_status (*celg_measure_fn)(
     void *ctx
 );
 ```
+
+計測関数は呼び出し側の `ctx` を更新でき、対象グリッドの読み取り専用 API を呼び出せる。別名経由も含め、対象グリッドの変更・破棄は禁止する。計測中は対象カーソル、記述子、入力データの寿命と内容を保つこと（§6.2）。
 
 ### 3.2 スパン（`celg_span`）
 
@@ -682,6 +685,7 @@ celg_status celg_cursor_put_measured(
   * `pos.x + cell_w` が `int32_t` を超える場合、または自動改行時の `pos.y + step` が `int32_t` 範囲を超える場合はチャンク生成前・カーソル変更前に `CELG_ERR_OUT_OF_BOUNDS`。
   * 成功時のみ `cursor->pos` を更新し（`pos.x += cell_w`）、`current_line_height = max(current_line_height, cell_h)` を反映する。`cursor->line_height` 自体は自動変更しない。
 * `celg_cursor_put_measured`:
+  * §3.1 の契約は最初の計測から最後の計測まで適用する。`measure_ctx` の更新と対象グリッドの読み取り照会は許可するが、別名経由でもグリッドを変更・破棄せず、`cursor`、`desc`、入力の `user_data` の寿命と内容を保つこと。
   * `out_id == NULL` を許容する（失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む）。
   * `grid == NULL || cursor == NULL || desc == NULL || measure == NULL || desc->elem_length == 0`、`elem_offset + elem_length` の `size_t` オーバーフロー、不正な `cursor` 設定は `CELG_ERR_INVALID_ARG`。
   * 無効な `desc->group` は `CELG_ERR_INVALID_HANDLE`。
@@ -706,6 +710,8 @@ celg_status celg_cursor_put_measured(
 ---
 
 ## 7. ヒットテスト API
+
+ヒットテストはグループとチャンクの既使用スロットを全走査する（破棄後の空きスロットを含む）。
 
 ```c
 typedef struct celg_hit_result {
@@ -929,8 +935,9 @@ celg_status celg_nav_move_from_cell(
   2. `chunk.visible == true && chunk.interactive == true`。
   3. 明示グループに所属している場合、`group.visible == true`。また、可視のモーダルグループ `M` が設定されている場合、`M` 自身または `layer > M.layer` のグループに属していること（`CELG_GROUP_NONE` 所属チャンクも `layer = 0` として `0 > M.layer` のときのみ対象）。
   4. `scope == CELG_NAV_SCOPE_GROUP` で対象グループが非 `NONE` の場合、そのグループに所属していること。
-  5. `options->filter != NULL` の場合、`options->filter(grid, candidate_id, options->filter_ctx) == true`（`filter` は副作用のない純粋な判定関数を前提とし、呼び出し順序および回数は未規定とする。暫定最良候補を上回り得る候補にのみ呼ばれる場合がある）。
+  5. `options->filter != NULL` の場合、`options->filter(grid, candidate_id, options->filter_ctx) == true`。フィルタは呼び出し側の `filter_ctx` の更新と対象グリッドの読み取り照会が可能だが、別名経由も含め対象グリッドの変更・破棄は禁止する。暫定最良候補を上回り得る候補にのみ呼ばれる場合があるため、判定結果を呼び出し順序や回数に依存させないこと。
   6. `options->respect_occlusion == true` の場合、候補の**全 `Span` のうち少なくとも 1 つの `Span`**について、その `cell_rect` とグリッド `[0, 0, cols, rows)` の交差領域内に「`celg_hit_test_cell` が `CELG_HIT_CHUNK` かつその候補チャンク自身を返すセル」が少なくとも 1 セル存在すること（遮蔽者側の複数 `Span` チャンクも各 `Span` 単位で正確に遮蔽判定する）。
+* 遮蔽判定では、遮蔽者が見つかるまでグループとチャンクの既使用スロットを走査し、見つからなければ全走査する。
 * 候補選定アルゴリズム（すべて `int64_t` で計算しオーバーフローを防止）:
   * 起点の全 `Span`（`move_from_cell` は 1×1 セル矩形 `[from_cell.x, from_cell.y, 1, 1]` の 1 個）× 候補の全 `Span` のペアをすべて評価し、最良の `(tier, score)` を持つ候補・該当スパンを選定する。
   * 各ペアの起点スパンを `origin`、候補スパンを `r` とし、候補の 2 倍整数中心座標 `cand_cx2 = 2 * r.x + r.w`, `cand_cy2 = 2 * r.y + r.h`、起点の 2 倍整数中心座標 `origin_cx2 = 2 * origin.x + origin.w`, `origin_cy2 = 2 * origin.y + origin.h` を用いて差分を算出する。

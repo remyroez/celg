@@ -9,7 +9,7 @@
 #include <math.h>
 #include <string.h>
 
-#define OK(expr) CELG_CHECK_EQ((expr), CELG_OK)
+#define OK(expr) CELG_CHECK_INT((expr), CELG_OK)
 #define INVALID(expr) CELG_CHECK_EQ((expr), CELG_ERR_INVALID_ARG)
 #define OUTSIDE(expr) CELG_CHECK_EQ((expr), CELG_ERR_OUT_OF_BOUNDS)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -988,8 +988,8 @@ static void test_modal_navigation(void)
     celg_grid_destroy(g);
 }
 
-/* Brute-force oracle: small, positive quarter-pixel extents, so cell hits
-   are exactly intersections with the 4x4 cell. No core geometry or keys. */
+/* Brute-force oracle: small, positive extents, so cell hits are exactly
+   intersections with the cell. No core geometry or keys. */
 enum { GROUPS = 4, ITEMS = 20, PARTS = 3, MAX_HITS = GROUPS + ITEMS*PARTS };
 
 typedef struct item {
@@ -1001,6 +1001,7 @@ typedef struct item {
 } item;
 
 typedef struct scene {
+    float cell_w, cell_h;
     celg_group_id ids[GROUPS+1];
     celg_group_desc groups[GROUPS+1];
     int order[GROUPS+1];
@@ -1036,11 +1037,11 @@ static bool contains(celg_rect_i32 r, celg_cell_pos p)
     return p.x >= r.x && p.x < r.x+r.w && p.y >= r.y && p.y < r.y+r.h;
 }
 
-static bool overlaps(celg_rect_f32 r, celg_cell_pos cell, const celg_vec2_f32 *p)
+static bool overlaps(const scene *s, celg_rect_f32 r, celg_cell_pos cell, const celg_vec2_f32 *p)
 {
-    const double x = p ? (double)p->x : 4.0*cell.x;
-    const double y = p ? (double)p->y : 4.0*cell.y;
-    const bool starts = p ? r.x <= x && r.y <= y : r.x < x+4 && r.y < y+4;
+    const double x = p ? (double)p->x : (double)s->cell_w*cell.x;
+    const double y = p ? (double)p->y : (double)s->cell_h*cell.y;
+    const bool starts = p ? r.x <= x && r.y <= y : r.x < x+s->cell_w && r.y < y+s->cell_h;
     return starts && x < (double)r.x+r.w && y < (double)r.y+r.h;
 }
 
@@ -1065,7 +1066,7 @@ static size_t reference_hits(const scene *s, celg_cell_pos cell, const celg_vec2
                           group.overlap_policy == CELG_GROUP_OVERLAP_EARLIER_WINS ? -1 : 1;
         for (int k = 0; k < PARTS; ++k) {
             const celg_span part = o->spans[k];
-            if (o->pixel ? overlaps(part.pixel_rect,cell,p) : contains(part.cell_rect,cell)) {
+            if (o->pixel ? overlaps(s,part.pixel_rect,cell,p) : contains(part.cell_rect,cell)) {
                 stack[n++] = (candidate){
                     {group.layer, s->sign*container, 1, j ? o->z : 0, inner*i, inner*k},
                     {CELG_HIT_CHUNK, cell, s->ids[j], o->id, (size_t)k,
@@ -1105,7 +1106,7 @@ static bool entry_hit(const scene *s, const celg_stack_entry *e, celg_cell_pos c
     CELG_CHECK(i < ITEMS);
     const item *o = &s->items[i];
     return o->enabled && enabled(s,o->owner) &&
-           (p && o->pixel ? overlaps(e->span.pixel_rect, cell, p)
+           (p && o->pixel ? overlaps(s, e->span.pixel_rect, cell, p)
                           : contains(e->span.cell_rect, cell));
 }
 
@@ -1128,10 +1129,11 @@ static bool stack_agrees(const scene *s, const celg_stack_entry *entries, size_t
     return k == total;
 }
 
-static void compare_point(const celg_grid *g, const scene *s, int round,
-                          const celg_stack_entry *entries, size_t count,
-                          celg_cell_pos cell, const celg_vec2_f32 *p)
+static celg_chunk_id compare_point(const celg_grid *g, const scene *s,
+                                   const celg_stack_entry *entries, size_t count,
+                                   celg_cell_pos cell, const celg_vec2_f32 *p)
 {
+    ++current_case.operation;
     candidate stack[MAX_HITS];
     const size_t n = reference_hits(s, cell, p, stack);
     celg_hit_result hits[MAX_HITS], top;
@@ -1148,12 +1150,13 @@ static void compare_point(const celg_grid *g, const scene *s, int round,
     while (k < n && k < total && same_hit(hits[k], stack[k].hit)) ++k;
     const bool agrees = stack_agrees(s, entries, count, hits, total, cell, p);
     if (n != total || k != n || !same_hit(top, n ? stack[0].hit : empty) || !agrees) {
-        fprintf(stderr, "round=%d policy=%d modal=%d cell=(%d,%d) pixel=(%g,%g) "
-                "expected=%zu actual=%zu matched=%zu stack=%d\n", round, s->sign, s->modal,
+        fprintf(stderr, "policy=%d modal=%d cell=(%d,%d) pixel=(%g,%g) "
+                "expected=%zu actual=%zu matched=%zu stack=%d\n", s->sign, s->modal,
                 (int)cell.x, (int)cell.y, p ? p->x : -1.0f, p ? p->y : -1.0f, n, total, k,
                 (int)agrees);
         CELG_CHECK(false);
     }
+    return n ? stack[0].hit.chunk : CELG_CHUNK_NONE;
 }
 
 static int draw(uint32_t *state, uint32_t limit)
@@ -1198,10 +1201,10 @@ static void populate(celg_grid *g, scene *s, uint32_t *state)
             a->cell_rect.y = draw(state, ROWS+1)-1;
             a->cell_rect.w = draw(state, 5)+1;
             a->cell_rect.h = draw(state, 4)+1;
-            a->pixel_rect.x = 4*(float)a->cell_rect.x + (float)draw(state, 16)/4;
-            a->pixel_rect.y = 4*(float)a->cell_rect.y + (float)draw(state, 16)/4;
-            a->pixel_rect.w = (float)(draw(state, 80)+1)/4;
-            a->pixel_rect.h = (float)(draw(state, 64)+1)/4;
+            a->pixel_rect.x = s->cell_w * ((float)a->cell_rect.x + (float)draw(state, 16)/16);
+            a->pixel_rect.y = s->cell_h * ((float)a->cell_rect.y + (float)draw(state, 16)/16);
+            a->pixel_rect.w = s->cell_w * (float)(draw(state, 80)+1)/16;
+            a->pixel_rect.h = s->cell_h * (float)(draw(state, 64)+1)/16;
         }
         if (i % 3 == 0) {
             o->spans[2].cell_rect = o->spans[0].cell_rect;
@@ -1218,37 +1221,271 @@ static void populate(celg_grid *g, scene *s, uint32_t *state)
     s->order[2] = GROUPS+ITEMS+1;
 }
 
+static bool only_candidate(const celg_grid *g, celg_chunk_id id, void *ctx)
+{
+    (void)g;
+    return celg_chunk_id_eq(id, *(const celg_chunk_id *)ctx);
+}
+
+/* Every span is east of the hidden origin. Isolate each candidate, so the
+   only remaining questions are modal eligibility and exposure to cell hits. */
+static void compare_jumps(const celg_grid *g, const scene *s, celg_chunk_id origin,
+                          const bool exposed[ITEMS])
+{
+    celg_nav_options opt = celg_nav_options_default();
+    opt.filter = only_candidate;
+    for (int i = 0; i < ITEMS; ++i) {
+        const item *o = &s->items[i];
+        celg_chunk_id target = o->id;
+        opt.filter_ctx = &target;
+        for (int occlusion = 0; occlusion < 2; ++occlusion) {
+            ++current_case.operation;
+            opt.respect_occlusion = occlusion != 0;
+            const bool want = occlusion ? exposed[i] : o->enabled && enabled(s, o->owner);
+            celg_nav_result a, b;
+            OK(celg_nav_move_chunk(g, origin, CELG_DIR_E, &opt, &a));
+            OK(celg_nav_move_from_cell(g, (celg_cell_pos){-2,0}, CELG_DIR_E, &opt, &b));
+            CELG_CHECK_INT(a.found, want);
+            CELG_CHECK_INT(b.found, want);
+            CELG_CHECK_INT(a.chunk.index, want ? target.index : 0u);
+            CELG_CHECK_INT(a.chunk.generation, want ? target.generation : 0u);
+            CELG_CHECK_INT(b.chunk.index, a.chunk.index);
+            CELG_CHECK_INT(b.chunk.generation, a.chunk.generation);
+            CELG_CHECK_INT(b.span_index, a.span_index);
+        }
+    }
+}
+
 static void test_reference(void)
 {
-    uint32_t state = 0xCE113003u;
+    const uint32_t seed = 0xCE113003u;
+    uint32_t state = seed;
     celg_grid *g = make_grid(NULL, 4, 4);
-    for (int round = 0; round < 60; ++round) {
-        scene s = {0};
+    for (int round = 0; round < 80; ++round) {
+        current_case = (test_case_context){__func__, seed, round, 0};
+        scene s = {.cell_w = round < 60 ? 4 : 13.3f, .cell_h = round < 60 ? 4 : 1.1f};
         celg_grid_clear(g);
+        OK(celg_grid_resize(g, COLS, ROWS, s.cell_w, s.cell_h));
         populate(g, &s, &state);
+        const celg_chunk_id origin = place(g, CELG_GROUP_NONE, -2, 0);
+        OK(celg_chunk_set_visible(g, origin, false));
         for (int earlier = 0; earlier <= 1; ++earlier) {
             s.sign = earlier ? -1 : 1;
             OK(celg_grid_set_overlap_policy(g, earlier ? CELG_OVERLAP_EARLIER_WINS
                                                        : CELG_OVERLAP_LATER_WINS));
             for (s.modal = 0; s.modal <= GROUPS; ++s.modal) {
+                ++current_case.operation;
                 OK(celg_grid_set_modal_group(g, s.ids[s.modal]));
                 celg_stack_entry entries[MAX_HITS];
                 const size_t count = check_stack(g, entries, MAX_HITS);
-                CELG_CHECK_EQ(count, stack_size(&s));
+                CELG_CHECK_INT(count, stack_size(&s));
+                bool exposed[ITEMS] = {false};
                 for (int y = 0; y < ROWS; ++y) {
                     for (int x = 0; x < COLS; ++x) {
                         const celg_cell_pos cell = {x,y};
                         celg_vec2_f32 p;
-                        p.x = 4*(float)x + (float)draw(&state,16)/4;
-                        p.y = 4*(float)y + (float)draw(&state,16)/4;
-                        compare_point(g, &s, round, entries, count, cell, NULL);
-                        compare_point(g, &s, round, entries, count, cell, &p);
+                        /* Stay inside fractional cells even after rounding to float. */
+                        const float inset = round < 60 ? 0.0f : 0.5f;
+                        p.x = s.cell_w * ((float)x + ((float)draw(&state,16)+inset)/16);
+                        p.y = s.cell_h * ((float)y + ((float)draw(&state,16)+inset)/16);
+                        const celg_chunk_id top = compare_point(g, &s, entries, count, cell, NULL);
+                        for (int i = 0; i < ITEMS; ++i) {
+                            if (celg_chunk_id_eq(top, s.items[i].id)) exposed[i] = true;
+                        }
+                        (void)compare_point(g, &s, entries, count, cell, &p);
                     }
+                }
+                if (s.modal && s.groups[s.modal].visible) {
+                    compare_jumps(g, &s, origin, exposed);
                 }
             }
         }
     }
     celg_grid_destroy(g);
+    current_case = (test_case_context){0};
+}
+
+/* Each step uses only visible, interactive chunks in one transparent group.
+   With these binary cell sizes, both layouts have exact pixel endpoints. */
+typedef struct sequence_state {
+    celg_group_id stale_group;
+    celg_chunk_id stale_chunk;
+    celg_stack_entry entries[5];
+    size_t count;
+} sequence_state;
+
+static void check_step(const celg_grid *g, sequence_state *s, size_t groups,
+                       size_t chunks, size_t spans, float side)
+{
+    ++current_case.operation;
+    celg_grid_metrics m;
+    OK(celg_grid_get_metrics(g, &m));
+    CELG_CHECK(m.cols == COLS && m.rows == ROWS && m.cell_w == side && m.cell_h == side);
+    CELG_CHECK_INT(celg_grid_group_count(g), groups);
+    CELG_CHECK_INT(celg_grid_chunk_count(g), chunks);
+    if (!celg_group_id_is_none(s->stale_group)) {
+        celg_group_info group;
+        celg_chunk_info chunk;
+        CELG_CHECK_INT(celg_group_get_info(g, s->stale_group, &group), CELG_ERR_INVALID_HANDLE);
+        CELG_CHECK_INT(celg_chunk_get_info(g, s->stale_chunk, &chunk), CELG_ERR_INVALID_HANDLE);
+    }
+    s->count = check_stack(g, s->entries, COUNT(s->entries));
+    CELG_CHECK_INT(s->count, spans);
+    const celg_cell_pos points[] = {{0,0}, {1,0}, {2,0}, {0,1}, {0,2}, {7,5}};
+    for (size_t i = 0; i < COUNT(points); ++i) {
+        const celg_cell_pos cell = points[i];
+        const float x = side * (float)cell.x, y = side * (float)cell.y;
+        for (int pixel = 0; pixel < 2; ++pixel) {
+            celg_hit_result top, hits[5];
+            size_t total;
+            if (pixel) {
+                OK(celg_hit_test_pixel(g, x, y, &top));
+                OK(celg_hit_test_pixel_all(g, x, y, hits, COUNT(hits), &total));
+            } else {
+                OK(celg_hit_test_cell(g, cell.x, cell.y, &top));
+                OK(celg_hit_test_cell_all(g, cell.x, cell.y, hits, COUNT(hits), &total));
+            }
+            size_t n = 0;
+            for (size_t j = 0; j < s->count; ++j) {
+                const celg_stack_entry *e = &s->entries[j];
+                const celg_rect_f32 r = e->span.pixel_rect;
+                if (pixel ? (x < r.x || x >= r.x+r.w || y < r.y || y >= r.y+r.h)
+                          : !contains(e->span.cell_rect, cell)) continue;
+                const celg_hit_result want = {e->kind, cell, e->group, e->chunk,
+                    e->span_index, e->span.elem_offset, e->span.elem_length};
+                CELG_CHECK(n < total && same_hit(hits[n], want));
+                ++n;
+            }
+            CELG_CHECK_INT(total, n);
+            const celg_hit_result empty = {.kind = CELG_HIT_EMPTY_CELL, .cell = cell};
+            CELG_CHECK(same_hit(top, n ? hits[0] : empty));
+        }
+    }
+}
+
+typedef struct query_context {
+    const celg_grid *grid;
+    celg_group_id group;
+    size_t members, calls, abort_at;
+} query_context;
+
+static celg_status query_measure(const void *data, size_t size, size_t offset, size_t remaining,
+                                 float available, celg_measure_result *out, void *ctx)
+{
+    query_context *q = ctx;
+    celg_grid_metrics m;
+    celg_group_info group;
+    OK(celg_grid_get_metrics(q->grid, &m));
+    OK(celg_group_get_info(q->grid, q->group, &group));
+    CELG_CHECK(m.cell_w == 2 && m.cell_h == 2 && available >= m.cell_w);
+    CELG_CHECK_INT(group.chunk_count, q->members);
+    CELG_CHECK(size == 4 && memcmp(data, "abc", size) == 0);
+    CELG_CHECK(offset == q->calls && remaining > 0);
+    if (++q->calls == q->abort_at) return CELG_ERR_UNSUPPORTED;
+    *out = (celg_measure_result){m.cell_w, m.cell_h, 0, 1};
+    return CELG_OK;
+}
+
+static bool query_filter(const celg_grid *g, celg_chunk_id id, void *ctx)
+{
+    size_t *calls = ctx;
+    celg_chunk_info info;
+    size_t size;
+    OK(celg_chunk_get_info(g, id, &info));
+    const void *data = celg_chunk_user_data(g, id, &size);
+    CELG_CHECK(celg_chunk_id_eq(info.id, id) && size == info.user_data_size);
+    ++*calls;
+    return info.span_count == 3 && size == 4 && data && memcmp(data, "abc", size) == 0;
+}
+
+static void test_operation_sequence(void)
+{
+    for (int pixel = 0; pixel < 2; ++pixel) {
+        current_case = (test_case_context){__func__, 0, pixel, 0};
+        tracker t = {0};
+        celg_grid *g = make_grid(&t, 4, 4);
+        sequence_state s = {0};
+        const celg_group_id old = group_at(g, 1);
+        check_step(g, &s, 1, 0, 0, 4);
+        const celg_chunk_id child = place(g, old, 0, 0);
+        check_step(g, &s, 1, 1, 1, 4);
+        OK(celg_group_destroy(g, old));
+        s.stale_group = old;
+        s.stale_chunk = child;
+        check_step(g, &s, 0, 0, 0, 4);
+
+        celg_chunk_desc d = celg_chunk_desc_default();
+        d.group = group_at(g, 1);
+        CELG_CHECK(d.group.index == old.index && d.group.generation != old.generation);
+        check_step(g, &s, 1, 0, 0, 4);
+        celg_chunk_id overlay;
+        OK(celg_chunk_create_pixel_rect(g, &d, (celg_rect_f32){2.5f,0,2,2}, &overlay));
+        CELG_CHECK(overlay.index == child.index && overlay.generation != child.generation);
+        check_step(g, &s, 1, 1, 1, 4);
+        OK(celg_grid_resize(g, COLS, ROWS, 2, 2));
+        check_step(g, &s, 1, 1, 1, 2);
+
+        celg_cursor c;
+        OK(celg_cursor_init_in_group(g, d.group, 1, &c));
+        if (pixel) OK(celg_cursor_set_layout_mode(&c, CELG_LAYOUT_PIXEL_CONTINUOUS));
+        OK(celg_cursor_set_wrap_mode(&c, CELG_WRAP_CELL));
+        d.user_data = "abc";
+        d.user_data_size = 4;
+        d.elem_length = 1;
+        query_context q = {g, d.group, 1, 0, 0};
+        celg_chunk_id start;
+        OK(celg_cursor_put_measured(g, &c, &d, query_measure, &q, &start));
+        CELG_CHECK_INT(q.calls, 1);
+        check_step(g, &s, 1, 2, 2, 2);
+
+        const sequence_state before = s;
+        const celg_cursor saved = c;
+        const size_t live = t.live, bytes = t.bytes;
+        const uint64_t seq = g->next_seq;
+        d.elem_length = 3;
+        const celg_status errors[] = {CELG_ERR_OUT_OF_BOUNDS, CELG_ERR_UNSUPPORTED,
+                                      CELG_ERR_OUT_OF_MEMORY};
+        for (size_t i = 0; i < COUNT(errors); ++i) {
+            if (i == 0) {
+                CELG_CHECK_INT(celg_grid_resize(g, 1, 1, FLT_MIN, 1), errors[i]);
+            } else {
+                /* Abort after allocating temporary spans, then fail the data copy. */
+                q = (query_context){g, d.group, 2, 0, i == 1 ? 3u : 0u};
+                const size_t calls = t.calls;
+                if (i == 2) t.fail_at = calls + 2;
+                celg_chunk_id out = start;
+                CELG_CHECK_INT(celg_cursor_put_measured(g, &c, &d, query_measure, &q, &out),
+                               errors[i]);
+                CELG_CHECK_INT(t.calls - calls, i);
+                t.fail_at = 0;
+                CELG_CHECK_INT(q.calls, 3);
+                CELG_CHECK(celg_chunk_id_eq(out, CELG_CHUNK_NONE));
+            }
+            check_step(g, &s, 1, 2, 2, 2);
+            check_cursor(c, saved);
+            CELG_CHECK(t.live == live && t.bytes == bytes && g->next_seq == seq);
+            CELG_CHECK(celg_group_is_valid(g, d.group) && celg_group_chunk_count(g, d.group) == 2);
+            CELG_CHECK(celg_chunk_is_valid(g, start) && celg_chunk_is_valid(g, overlay));
+            for (size_t j = 0; j < before.count; ++j) {
+                CELG_CHECK(same_stack_entry(&s.entries[j], &before.entries[j]));
+            }
+        }
+
+        q = (query_context){g, d.group, 2, 0, 0};
+        celg_chunk_id target;
+        OK(celg_cursor_put_measured(g, &c, &d, query_measure, &q, &target));
+        check_step(g, &s, 1, 3, 5, 2);
+        size_t calls = 0;
+        celg_nav_options opt = celg_nav_options_default();
+        opt.filter = query_filter;
+        opt.filter_ctx = &calls;
+        celg_nav_result result;
+        OK(celg_nav_move_chunk(g, start, CELG_DIR_E, &opt, &result));
+        CELG_CHECK(calls > 0 && result.found && celg_chunk_id_eq(result.chunk, target));
+        celg_grid_destroy(g);
+        CELG_CHECK(t.live == 0 && t.bytes == 0);
+    }
+    current_case = (test_case_context){0};
 }
 
 int main(void)
@@ -1261,6 +1498,7 @@ int main(void)
     test_measurement();
     test_snap_coverage();
     test_allocation_rollback();
+    test_operation_sequence();
     test_hits();
     test_hit_buffers();
     test_order_laws();

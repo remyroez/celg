@@ -62,4 +62,5 @@ endif()
 
 if(CELG_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME console_ui_smoke COMMAND celg_console_ui --headless-smoke)
+    set_tests_properties(console_ui_smoke PROPERTIES LABELS "sdl_example")
 endif()

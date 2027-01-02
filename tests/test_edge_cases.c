@@ -429,8 +429,7 @@ static void test_float_limits(void)
     CELG_CHECK_EQ(celg_chunk_create_from_pixels(grid, &cd, FLT_MAX, 0, &id),
                   CELG_ERR_OUT_OF_BOUNDS);
     CELG_CHECK(celg_chunk_id_eq(id, CELG_CHUNK_NONE));
-    /* Sections 3.2 and 4.1 do not specify how an unrepresentable product
-       should be reported. Record the observation without prescribing a policy. */
+    /* Sections 3.2 and 4.1 allow positive infinity for these products. */
     celg_grid_clear(grid);
     OK(celg_grid_resize(grid, 2, 2, FLT_MAX, FLT_MAX));
     celg_grid_metrics metrics;
@@ -438,8 +437,8 @@ static void test_float_limits(void)
     id = place(grid, CELG_GROUP_NONE, (celg_rect_i32){0,0,2,2});
     celg_span span;
     OK(celg_chunk_get_spans(grid, id, &span, 1, NULL));
-    fprintf(stderr, "%s: FLT_MAX x 2: grid width %g, span width %g\n", __func__,
-            (double)metrics.total_width_px, (double)span.pixel_rect.w);
+    CELG_CHECK(metrics.total_width_px > 0 && metrics.total_height_px > 0);
+    CELG_CHECK(span.pixel_rect.w > 0 && span.pixel_rect.h > 0);
     celg_grid_destroy(grid);
 }
 

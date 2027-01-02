@@ -121,8 +121,9 @@ jobs:
             ctest --test-dir build/core-only --output-on-failure
             cmake --preset sanitize
             cmake --build --preset sanitize
-            # Ignore process-lifetime allocations in Linux font libraries.
-            ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --preset sanitize
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --preset sanitize --no-tests=error -LE sdl_example
+            # Only SDL examples use Linux font libraries with process-lifetime allocations.
+            ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --preset sanitize --no-tests=error -L sdl_example
             ./build/debug/examples/roguelike/celg_roguelike --headless-smoke
             ./build/debug/examples/console_ui/celg_console_ui --headless-smoke
           '
@@ -134,7 +135,7 @@ jobs:
       - uses: cachix/install-nix-action@v32.1.1
         with:
           extra_nix_config: experimental-features = nix-command flakes
-      - name: Build and test in the development shell
+      - name: Build and test the core, C11 minimal example and both SDL smoke tests
         run: |
           # Expand preset names inside the development shell.
           # shellcheck disable=SC2016

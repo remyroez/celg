@@ -62,4 +62,5 @@ endif()
 
 if(CELG_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME roguelike_smoke COMMAND celg_roguelike --headless-smoke)
+    set_tests_properties(roguelike_smoke PROPERTIES LABELS "sdl_example")
 endif()

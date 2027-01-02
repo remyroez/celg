@@ -11,7 +11,7 @@
 #include "test_allocator.h"
 #include "test_stack.h"
 
-#define CHECK_OK(expr) CELG_CHECK_EQ((expr), CELG_OK)
+#define CHECK_OK(expr) CELG_CHECK_INT((expr), CELG_OK)
 #define CHECK_RECT(r, rx, ry, rw, rh) \
     CELG_CHECK((r).x == (rx) && (r).y == (ry) && (r).w == (rw) && (r).h == (rh))
 
@@ -1410,12 +1410,10 @@ static void test_nav_extremes(void)
 
 enum { RANDOM_SIDE = 12, RANDOM_CHUNKS = 14, RANDOM_GROUPS = 3, RANDOM_SPANS = 4 };
 
-static uint32_t random_state = 20240229u;
-
-static int32_t random_int(int32_t low, int32_t high)
+static int32_t random_int(uint32_t *state, int32_t low, int32_t high)
 {
-    random_state = random_state * 1664525u + 1013904223u;
-    return low + (int32_t)((random_state >> 8) % (uint32_t)(high - low + 1));
+    *state = *state * 1664525u + 1013904223u;
+    return low + (int32_t)((*state >> 8) % (uint32_t)(high - low + 1));
 }
 
 typedef struct ref_hit {
@@ -1588,7 +1586,7 @@ static celg_chunk_id ref_search(
     return best;
 }
 
-static void check_random_moves(const celg_grid *grid, const celg_group_id *groups)
+static void check_random_moves(const celg_grid *grid, const celg_group_id *groups, uint32_t *state)
 {
     celg_chunk_id chunks[RANDOM_CHUNKS];
     size_t total;
@@ -1604,12 +1602,13 @@ static void check_random_moves(const celg_grid *grid, const celg_group_id *group
         size_t best_index = 0;
         celg_rect_i32 scope_rect = {0, 0, RANDOM_SIDE, RANDOM_SIDE};
 
-        options.wrap = random_int(0, 1) != 0;
-        options.respect_occlusion = random_int(0, 3) != 0;
-        if (random_int(0, 1) != 0) {
+        ++current_case.operation;
+        options.wrap = random_int(state, 0, 1) != 0;
+        options.respect_occlusion = random_int(state, 0, 3) != 0;
+        if (random_int(state, 0, 1) != 0) {
             celg_group_info g;
             options.scope = CELG_NAV_SCOPE_GROUP;
-            options.group = groups[random_int(0, RANDOM_GROUPS - 1)];
+            options.group = groups[random_int(state, 0, RANDOM_GROUPS - 1)];
             CHECK_OK(celg_group_get_info(grid, options.group, &g));
             const celg_rect_i32 b = g.effective_bounds;
             const int32_t x1 = b.x + b.w < RANDOM_SIDE ? b.x + b.w : RANDOM_SIDE;
@@ -1619,13 +1618,13 @@ static void check_random_moves(const celg_grid *grid, const celg_group_id *group
             scope_rect.w = x1 - scope_rect.x;
             scope_rect.h = y1 - scope_rect.y;
         }
-        if (random_int(0, 1) != 0) {
-            excluded = chunks[random_int(0, (int32_t)total - 1)];
+        if (random_int(state, 0, 1) != 0) {
+            excluded = chunks[random_int(state, 0, (int32_t)total - 1)];
             CHECK_OK(celg_chunk_get_spans(grid, excluded, origins, RANDOM_SPANS, &origin_count));
             CHECK_OK(celg_nav_move_chunk(grid, excluded, (celg_dir)d, &options, &r));
         } else {
-            const int32_t x = random_int(0, RANDOM_SIDE - 1);
-            const int32_t y = random_int(0, RANDOM_SIDE - 1);
+            const int32_t x = random_int(state, 0, RANDOM_SIDE - 1);
+            const int32_t y = random_int(state, 0, RANDOM_SIDE - 1);
             origins[0].cell_rect = (celg_rect_i32){x, y, 1, 1};
             excluded = ref_hit_test(grid, x, y).chunk;
             CHECK_OK(celg_nav_move_from_cell(
@@ -1644,59 +1643,72 @@ static void check_random_moves(const celg_grid *grid, const celg_group_id *group
                 -2 * DIR_DX[d] * scope_rect.w, -2 * DIR_DY[d] * scope_rect.h,
                 excluded, options.group, d, options.respect_occlusion, &best_span, &best_index);
         }
-        if (celg_chunk_id_is_none(expected)) {
-            check_not_found(&r);
-        } else {
-            check_moved(&r, expected, wrapped);
-            check_moved_to_span(
-                &r, expected, best_index, best_span.cell_rect.x, best_span.cell_rect.y);
-        }
+        const bool found = !celg_chunk_id_is_none(expected);
+        CELG_CHECK_INT(r.found, found);
+        CELG_CHECK_INT(r.wrapped, found && wrapped);
+        CELG_CHECK_INT(r.hit, found ? CELG_HIT_CHUNK : CELG_HIT_NONE);
+        CELG_CHECK_INT(r.chunk.index, expected.index);
+        CELG_CHECK_INT(r.chunk.generation, expected.generation);
+        CELG_CHECK_INT(r.span_index, best_index);
+        CELG_CHECK_INT(r.cell.x, best_span.cell_rect.x);
+        CELG_CHECK_INT(r.cell.y, best_span.cell_rect.y);
+        if (!found) check_not_found(&r);
     }
 }
 
 static void test_random_against_reference(void)
 {
+    const uint32_t seed = 20240229u;
+    uint32_t state = seed;
     for (int round = 0; round < 800; ++round) {
+        current_case = (test_case_context){__func__, seed, round, 0};
         celg_grid *grid = make_grid(RANDOM_SIDE, RANDOM_SIDE);
         celg_group_id groups[RANDOM_GROUPS];
 
-        if (random_int(0, 1) != 0) {
+        if (random_int(&state, 0, 1) != 0) {
             CHECK_OK(celg_grid_set_overlap_policy(grid, CELG_OVERLAP_EARLIER_WINS));
         }
         for (int i = 0; i < RANDOM_GROUPS; ++i) {
-            celg_rect_i32 bounds = {
-                random_int(-3, 14), random_int(-3, 14), random_int(1, 9), random_int(1, 9)
-            };
-            if (random_int(0, 5) == 0) {
+            ++current_case.operation;
+            celg_rect_i32 bounds;
+            bounds.x = random_int(&state, -3, 14);
+            bounds.y = random_int(&state, -3, 14);
+            bounds.w = random_int(&state, 1, 9);
+            bounds.h = random_int(&state, 1, 9);
+            if (random_int(&state, 0, 5) == 0) {
                 bounds = (celg_rect_i32){0, 0, 0, 0};
             }
-            groups[i] = add_group(grid, bounds, random_int(-1, 1), random_int(0, 1) != 0);
-            CHECK_OK(celg_group_set_visible(grid, groups[i], random_int(0, 5) != 0));
+            const int32_t layer = random_int(&state, -1, 1);
+            const bool opaque = random_int(&state, 0, 1) != 0;
+            groups[i] = add_group(grid, bounds, layer, opaque);
+            CHECK_OK(celg_group_set_visible(grid, groups[i], random_int(&state, 0, 5) != 0));
         }
         for (int i = 0; i < RANDOM_CHUNKS; ++i) {
-            const int32_t owner = random_int(-1, RANDOM_GROUPS - 1);
+            ++current_case.operation;
+            const int32_t owner = random_int(&state, -1, RANDOM_GROUPS - 1);
             celg_rect_i32 rects[RANDOM_SPANS];
             /* Single spans in the first rounds, small mixed ones later on. */
-            const int32_t count = round < 200 ? 1 : random_int(1, RANDOM_SPANS);
+            const int32_t count = round < 200 ? 1 : random_int(&state, 1, RANDOM_SPANS);
             for (int32_t j = 0; j < count; ++j) {
                 const int32_t side = count == 1 ? 6 : 4;
-                rects[j].x = random_int(-3, 13);
-                rects[j].y = random_int(-3, 13);
-                rects[j].w = random_int(1, side);
-                rects[j].h = random_int(1, side);
+                rects[j].x = random_int(&state, -3, 13);
+                rects[j].y = random_int(&state, -3, 13);
+                rects[j].w = random_int(&state, 1, side);
+                rects[j].h = random_int(&state, 1, side);
             }
             const celg_chunk_id id = add_spans(
                 grid, owner < 0 ? CELG_GROUP_NONE : groups[owner], rects, (size_t)count);
-            CHECK_OK(celg_chunk_set_visible(grid, id, random_int(0, 7) != 0));
-            CHECK_OK(celg_chunk_set_interactive(grid, id, random_int(0, 7) != 0));
-            if (random_int(0, 4) == 0) {
+            CHECK_OK(celg_chunk_set_visible(grid, id, random_int(&state, 0, 7) != 0));
+            CHECK_OK(celg_chunk_set_interactive(grid, id, random_int(&state, 0, 7) != 0));
+            if (random_int(&state, 0, 4) == 0) {
                 CHECK_OK(celg_chunk_bring_to_front(grid, id));
             }
         }
-        CHECK_OK(celg_group_bring_to_front(grid, groups[random_int(0, RANDOM_GROUPS - 1)]));
+        CHECK_OK(celg_group_bring_to_front(grid, groups[random_int(&state, 0, RANDOM_GROUPS - 1)]));
 
         for (int32_t y = 0; y < RANDOM_SIDE; ++y) {
             for (int32_t x = 0; x < RANDOM_SIDE; ++x) {
+                ++current_case.operation;
                 const ref_hit expected = ref_hit_test(grid, x, y);
                 const celg_hit_result hit = hit_at(grid, x, y);
                 celg_hit_result all[RANDOM_CHUNKS * RANDOM_SPANS + RANDOM_GROUPS];
@@ -1704,24 +1716,29 @@ static void test_random_against_reference(void)
 
                 CHECK_OK(celg_hit_test_cell_all(
                     grid, x, y, all, sizeof all / sizeof all[0], &total));
-                CELG_CHECK_EQ(expected.found, total > 0);
+                CELG_CHECK_INT(total > 0, expected.found);
                 if (!expected.found) {
-                    CELG_CHECK_EQ(hit.kind, CELG_HIT_EMPTY_CELL);
+                    CELG_CHECK_INT(hit.kind, CELG_HIT_EMPTY_CELL);
                     continue;
                 }
-                CELG_CHECK_EQ(hit.kind, expected.is_chunk ? CELG_HIT_CHUNK : CELG_HIT_GROUP_BACKGROUND);
-                CELG_CHECK(celg_chunk_id_eq(hit.chunk, expected.chunk));
-                CELG_CHECK(celg_group_id_eq(hit.group, expected.group));
-                CELG_CHECK_EQ(hit.span_index, expected.span_index);
-                CELG_CHECK_EQ(all[0].span_index, hit.span_index);
-                CELG_CHECK_EQ(all[0].kind, hit.kind);
-                CELG_CHECK(celg_chunk_id_eq(all[0].chunk, hit.chunk));
-                CELG_CHECK(celg_group_id_eq(all[0].group, hit.group));
+                CELG_CHECK_INT(hit.kind, expected.is_chunk ? CELG_HIT_CHUNK : CELG_HIT_GROUP_BACKGROUND);
+                CELG_CHECK_INT(hit.chunk.index, expected.chunk.index);
+                CELG_CHECK_INT(hit.chunk.generation, expected.chunk.generation);
+                CELG_CHECK_INT(hit.group.index, expected.group.index);
+                CELG_CHECK_INT(hit.group.generation, expected.group.generation);
+                CELG_CHECK_INT(hit.span_index, expected.span_index);
+                CELG_CHECK_INT(all[0].span_index, hit.span_index);
+                CELG_CHECK_INT(all[0].kind, hit.kind);
+                CELG_CHECK_INT(all[0].chunk.index, hit.chunk.index);
+                CELG_CHECK_INT(all[0].chunk.generation, hit.chunk.generation);
+                CELG_CHECK_INT(all[0].group.index, hit.group.index);
+                CELG_CHECK_INT(all[0].group.generation, hit.group.generation);
             }
         }
-        check_random_moves(grid, groups);
+        check_random_moves(grid, groups, &state);
         celg_grid_destroy(grid);
     }
+    current_case = (test_case_context){0};
 }
 
 static uint64_t group_seq(const celg_grid *grid, celg_group_id id)
@@ -3573,7 +3590,9 @@ static void test_pixel_bounding_box(void)
         CHECK_OK(celg_chunk_get_info(grid, id, &info));
         const float start = axis == 0 ? info.pixel_rect.x : info.pixel_rect.y;
         const float extent = axis == 0 ? info.pixel_rect.w : info.pixel_rect.h;
+        CELG_CHECK(isfinite(extent));
         CELG_CHECK((double)start + (double)extent >= 4.0 + (double)0.1f);
+        CELG_CHECK((double)start + (double)nextafterf(extent, 0.0f) < 4.0 + (double)0.1f);
         CELG_CHECK((double)inside >= (double)start &&
                    (double)inside < (double)start + (double)extent);
         const celg_hit_result hit =
@@ -3943,11 +3962,15 @@ static size_t ref_hits(
 static void check_ref_hits(
     const celg_hit_result *hits, size_t total, const ref_pixel_hit *expected, size_t count)
 {
-    CELG_CHECK_EQ(total, count);
+    CELG_CHECK_INT(total, count);
     for (size_t i = 0; i < count; ++i) {
-        CELG_CHECK(celg_group_id_eq(hits[i].group, expected[i].group));
-        CELG_CHECK(celg_chunk_id_eq(hits[i].chunk, expected[i].chunk));
-        CELG_CHECK_EQ(hits[i].span_index, expected[i].span_index);
+        CELG_CHECK_INT(hits[i].kind, celg_chunk_id_is_none(expected[i].chunk)
+                                     ? CELG_HIT_GROUP_BACKGROUND : CELG_HIT_CHUNK);
+        CELG_CHECK_INT(hits[i].group.index, expected[i].group.index);
+        CELG_CHECK_INT(hits[i].group.generation, expected[i].group.generation);
+        CELG_CHECK_INT(hits[i].chunk.index, expected[i].chunk.index);
+        CELG_CHECK_INT(hits[i].chunk.generation, expected[i].chunk.generation);
+        CELG_CHECK_INT(hits[i].span_index, expected[i].span_index);
     }
 }
 
@@ -3955,42 +3978,52 @@ static void check_ref_hits(
    Coordinates are multiples of 0.5 px, so the reference needs no rounding. */
 static void test_random_pixel_hits(void)
 {
+    const uint32_t seed = 0xCE110304u;
+    uint32_t state = seed;
     for (int round = 0; round < 150; ++round) {
+        current_case = (test_case_context){__func__, seed, round, 0};
         celg_grid *grid = make_pixel_grid(NULL, 2.5f, 4.0f);
         celg_group_id groups[4] = {{0u, 0u}};
-        CHECK_OK(celg_grid_set_overlap_policy(grid, (celg_overlap_policy)random_int(0, 1)));
+        CHECK_OK(celg_grid_set_overlap_policy(grid, (celg_overlap_policy)random_int(&state, 0, 1)));
         for (size_t i = 1; i < 4; ++i) {
-            groups[i] = add_group(
-                grid, (celg_rect_i32){random_int(0, 5), random_int(0, 5), 8, 5},
-                random_int(-1, 1), random_int(0, 1) == 0);
+            ++current_case.operation;
+            const int32_t x = random_int(&state, 0, 5);
+            const int32_t y = random_int(&state, 0, 5);
+            const int32_t layer = random_int(&state, -1, 1);
+            const bool opaque = random_int(&state, 0, 1) == 0;
+            groups[i] = add_group(grid, (celg_rect_i32){x, y, 8, 5}, layer, opaque);
             CHECK_OK(celg_group_set_overlap_policy(
-                grid, groups[i], (celg_group_overlap_policy)random_int(0, 2)));
-            CHECK_OK(celg_group_set_visible(grid, groups[i], random_int(0, 7) != 0));
+                grid, groups[i], (celg_group_overlap_policy)random_int(&state, 0, 2)));
+            CHECK_OK(celg_group_set_visible(grid, groups[i], random_int(&state, 0, 7) != 0));
         }
         for (int i = 0; i < 20; ++i) {
             celg_chunk_desc desc = celg_chunk_desc_default();
-            celg_span spans[3];
+            ++current_case.operation;
+            celg_span spans[3] = {0};
             for (size_t j = 0; j < 3; ++j) {
-                spans[j] = (celg_span){
-                    .cell_rect = {random_int(-1, 9), random_int(-1, 5), random_int(1, 4),
-                                  random_int(1, 3)},
-                    .pixel_rect = {(float)random_int(-4, 50) * 0.5f, (float)random_int(-4, 50) * 0.5f,
-                                   (float)random_int(0, 20) * 0.5f, (float)random_int(0, 20) * 0.5f}
-                };
+                spans[j].cell_rect.x = random_int(&state, -1, 9);
+                spans[j].cell_rect.y = random_int(&state, -1, 5);
+                spans[j].cell_rect.w = random_int(&state, 1, 4);
+                spans[j].cell_rect.h = random_int(&state, 1, 3);
+                spans[j].pixel_rect.x = (float)random_int(&state, -4, 50) * 0.5f;
+                spans[j].pixel_rect.y = (float)random_int(&state, -4, 50) * 0.5f;
+                spans[j].pixel_rect.w = (float)random_int(&state, 0, 20) * 0.5f;
+                spans[j].pixel_rect.h = (float)random_int(&state, 0, 20) * 0.5f;
             }
-            desc.group = groups[random_int(0, 3)];
-            desc.z_order = random_int(-1, 1);
-            desc.visible = random_int(0, 9) != 0;
-            const size_t count = (size_t)random_int(1, 3);
-            CHECK_OK((random_int(0, 2) == 0 ? celg_chunk_create_spans
+            desc.group = groups[random_int(&state, 0, 3)];
+            desc.z_order = random_int(&state, -1, 1);
+            desc.visible = random_int(&state, 0, 9) != 0;
+            const size_t count = (size_t)random_int(&state, 1, 3);
+            CHECK_OK((random_int(&state, 0, 2) == 0 ? celg_chunk_create_spans
                                             : celg_chunk_create_pixel_spans)(
                 grid, &desc, spans, count, NULL));
         }
-        CHECK_OK(celg_grid_set_modal_group(grid, groups[random_int(0, 3)]));
+        CHECK_OK(celg_grid_set_modal_group(grid, groups[random_int(&state, 0, 3)]));
 
         for (int i = 0; i < 400; ++i) {
-            const float px = (float)random_int(0, 60) * 0.5f;
-            const float py = (float)random_int(0, 60) * 0.5f;
+            ++current_case.operation;
+            const float px = (float)random_int(&state, 0, 60) * 0.5f;
+            const float py = (float)random_int(&state, 0, 60) * 0.5f;
             ref_pixel_hit expected[64];
             celg_hit_result hits[64];
             celg_cell_pos cell;
@@ -4011,6 +4044,7 @@ static void test_random_pixel_hits(void)
         }
         celg_grid_destroy(grid);
     }
+    current_case = (test_case_context){0};
 }
 
 /* --- Stack ------------------------------------------------------------------ */

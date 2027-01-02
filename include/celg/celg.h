@@ -115,6 +115,9 @@ typedef struct celg_vec2_f32 {
  * setting only some of them is an error. Returned memory must be aligned to at
  * least _Alignof(max_align_t). celg never calls realloc with a NULL pointer and
  * always passes the exact current size to realloc and free.
+ * No allocator callback may reenter the grid being processed, even through
+ * an alias, to read, modify or destroy it. During reallocation or destruction
+ * the grid may still refer to freed memory.
  */
 typedef struct celg_allocator {
     void *(*alloc)(size_t size, void *user_ctx);
@@ -194,8 +197,10 @@ typedef struct celg_measure_result {
  * elem_count elements and should fit into available_width_px (INFINITY when
  * there is no limit). Reports how many elements the run takes, 0 if not even
  * one fits. *out_result is zeroed beforehand. Any status other than CELG_OK
- * aborts the placement and is passed on to the caller. Must not modify the
- * grid.
+ * aborts the placement and is passed on to the caller. May update ctx and
+ * query the grid through read-only APIs. Never modify or destroy the grid,
+ * even through aliases. Keep the cursor, descriptor and input data alive
+ * and unchanged throughout measurement.
  */
 typedef celg_status (*celg_measure_fn)(
     const void *user_data,
@@ -709,8 +714,10 @@ celg_status celg_grid_get_stack(
 /* Directional navigation                                                   */
 /* ------------------------------------------------------------------------ */
 
-/* Returns true to accept a chunk. Must be a pure predicate: it is called in an
-   unspecified order and only for chunks that could still be selected. */
+/* Returns true to accept a chunk. May update ctx and query the grid through
+   read-only APIs. Never modify or destroy the grid, even through aliases.
+   The decision must not depend on call order or count, as the search can
+   skip chunks that could no longer win. */
 typedef bool (*celg_nav_filter_fn)(
     const celg_grid *grid,
     celg_chunk_id chunk,

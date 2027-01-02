@@ -18,6 +18,7 @@
         pkgs = source.legacyPackages.${system};
       in {
         default = pkgs.mkShell {
+          # Avoid Nix's _FORTIFY_SOURCE conflicting with Debug (-O0) and ASan/UBSan.
           hardeningDisable = [ "fortify" ];
           nativeBuildInputs = with pkgs; [ cmake ninja pkg-config ];
           buildInputs = with pkgs; [
