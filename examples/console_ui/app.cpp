@@ -123,7 +123,8 @@ bool focusable(const celg_grid *grid, celg_chunk_id id, void *)
 void check(celg_status status, const char *what)
 {
     if (status != CELG_OK) {
-        std::fprintf(stderr, "celg: %s failed (%d)\n", what, static_cast<int>(status));
+        std::fprintf(stderr, "celg: %s failed: %s (%d)\n", what, celg_status_name(status),
+                     static_cast<int>(status));
         std::abort();
     }
 }

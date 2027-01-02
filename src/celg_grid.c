@@ -9,6 +9,31 @@ enum { CELG_INITIAL_CAPACITY = 16 };
    Not an enumerator: ISO C11 limits those to the range of int. */
 #define CELG_MAX_SLOTS (UINT32_MAX - 1u)
 
+/* --- Status --------------------------------------------------------------- */
+
+/* A switch, not a table of pointers: a table would need relocations in PIC
+   builds and end up in writable storage. */
+const char *celg_status_name(celg_status status)
+{
+    switch (status) {
+    case CELG_OK:
+        return "CELG_OK";
+    case CELG_ERR_INVALID_ARG:
+        return "CELG_ERR_INVALID_ARG";
+    case CELG_ERR_INVALID_HANDLE:
+        return "CELG_ERR_INVALID_HANDLE";
+    case CELG_ERR_OUT_OF_MEMORY:
+        return "CELG_ERR_OUT_OF_MEMORY";
+    case CELG_ERR_OUT_OF_BOUNDS:
+        return "CELG_ERR_OUT_OF_BOUNDS";
+    case CELG_ERR_UNSUPPORTED:
+        return "CELG_ERR_UNSUPPORTED";
+    case CELG_ERR_BUFFER_TOO_SMALL:
+        return "CELG_ERR_BUFFER_TOO_SMALL";
+    }
+    return "CELG_STATUS_UNKNOWN";
+}
+
 /* --- Memory --------------------------------------------------------------- */
 
 static void *default_alloc(size_t size, void *user_ctx)

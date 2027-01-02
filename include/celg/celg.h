@@ -42,6 +42,10 @@ typedef enum celg_status {
     CELG_ERR_BUFFER_TOO_SMALL = 6
 } celg_status;
 
+/* The name of the enumerator, such as "CELG_OK", or "CELG_STATUS_UNKNOWN" for
+   any other value. Never NULL; the string is static. */
+const char *celg_status_name(celg_status status);
+
 /* Generational handles. index == 0 is NONE; live handles have index >= 1 and
    generation >= 1. */
 typedef struct celg_group_id {
@@ -567,9 +571,9 @@ celg_status celg_cursor_set_line_advance_mode(
 celg_status celg_cursor_newline(celg_cursor *cursor);
 /* Creates a cell_w x cell_h chunk at the cursor and advances it by cell_w on
    success. With CELG_WRAP_CELL, a chunk that does not fit starts a new row; one
-   wider than a whole row overhangs it. Unlike celg_chunk_create, out_id is
-   required. Works on the cell members in either layout mode: it neither uses nor
-   moves pos_px. */
+   wider than a whole row overhangs it. out_id is optional; on failure it receives
+   CELG_CHUNK_NONE. Works on the cell members in either layout mode: it neither
+   uses nor moves pos_px. */
 celg_status celg_cursor_put_cells(
     celg_grid *grid,
     celg_cursor *cursor,

@@ -66,7 +66,7 @@ static void test_arguments(void)
     OK(celg_chunk_create(grid, &cd, NULL));
     OK(celg_chunk_create_from_pixels(grid, &cd, 0, 0, NULL));
     OK(celg_cursor_init(&cursor, INT32_MIN, INT32_MIN, 1));
-    INVALID(celg_cursor_put_cells(grid, &cursor, &cd, 1, 1, NULL));
+    INVALID(celg_cursor_put_cells(grid, &cursor, &cd, 0, 1, NULL));
     CELG_CHECK_EQ(cursor.pos.x, INT32_MIN);
     CELG_CHECK_EQ(celg_group_chunk_count(grid, cd.group), 2);
     INVALID(celg_group_set_bounds(NULL, cd.group, gd.bounds));

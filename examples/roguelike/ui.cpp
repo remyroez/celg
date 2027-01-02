@@ -55,7 +55,8 @@ celg_dir dir_from_delta(int dx, int dy)
 void check(celg_status status, const char *what)
 {
     if (status != CELG_OK) {
-        std::fprintf(stderr, "celg error %d: %s\n", static_cast<int>(status), what);
+        std::fprintf(stderr, "celg error %s (%d): %s\n", celg_status_name(status),
+                     static_cast<int>(status), what);
         std::abort();
     }
 }
@@ -348,7 +349,9 @@ void Ui::build_sidebar()
           "put heading");
     check(celg_cursor_newline(&cursor), "cursor newline");
     heading_next_row_ = cursor.pos.y;
-    line("celg v0.2.0 demo", kDim);
+    line("celg v" + num(CELG_VERSION_MAJOR) + "." + num(CELG_VERSION_MINOR) + "." +
+             num(CELG_VERSION_PATCH) + " demo",
+         kDim);
     line("Floor " + num(game.floor) + "/" + num(kFinalFloor), kText);
     line("HP    " + num(game.hp) + "/" + num(game.max_hp), kText);
     line("ATK   " + num(game.attack()), kText);

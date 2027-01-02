@@ -73,6 +73,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Test with ASan and UBSan
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           cmake -B build/core-sanitize -G Ninja -DCMAKE_BUILD_TYPE=Debug \
             -DCELG_ENABLE_SANITIZERS=ON -DCELG_BUILD_EXAMPLES=OFF \
@@ -105,7 +107,7 @@ jobs:
             cmake --preset sanitize
             cmake --build --preset sanitize
             # Ignore process-lifetime allocations in Linux font libraries.
-            ASAN_OPTIONS=detect_leaks=0 ctest --preset sanitize
+            ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --preset sanitize
             ./build/debug/examples/roguelike/celg_roguelike --headless-smoke
             ./build/debug/examples/console_ui/celg_console_ui --headless-smoke
           '
@@ -126,7 +128,8 @@ jobs:
             for preset in debug sanitize release; do
               cmake --preset "$preset"
               cmake --build --preset "$preset"
-              ctest --preset "$preset"
+              # Only the sanitize build reads UBSAN_OPTIONS.
+              UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --preset "$preset"
             done
             cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF \
               -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON

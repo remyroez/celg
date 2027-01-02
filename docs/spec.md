@@ -39,7 +39,14 @@ typedef enum celg_status {
     CELG_ERR_UNSUPPORTED = 5,
     CELG_ERR_BUFFER_TOO_SMALL = 6
 } celg_status;
+
+const char *celg_status_name(celg_status status);
 ```
+
+* `celg_status_name`:
+  * 定義済みの値には列挙子名そのもの（`"CELG_OK"`、`"CELG_ERR_INVALID_ARG"` など）を返す。
+  * それ以外の値には `"CELG_STATUS_UNKNOWN"` を返す。
+  * 戻り値は常に非 `NULL` の静的文字列であり、呼び出し側は解放・変更しないこと。
 
 ### 2.2 世代付きハンドル（`celg_group_id`, `celg_chunk_id`）
 
@@ -116,7 +123,7 @@ typedef struct celg_allocator {
 
 ## 3. Phase 1〜3 共通列挙型と `Span` 受け皿
 
-将来の破壊的変更を避けるため、Phase 2/3 で実装予定の列挙値・型・`celg_span` 構造体を Phase 1 から公開ヘッダに定義する。
+将来の破壊的変更を避けるため、Phase 2/3 向けの列挙値・型・`celg_span` 構造体は Phase 1 の時点から公開ヘッダに定義してきた。現在は Phase 1〜3 のすべてが実装済みである。
 
 ```c
 typedef enum celg_layout_mode {
@@ -562,7 +569,7 @@ celg_status celg_group_get_chunks(
 * `celg_chunk_set_z_order`:
   * 同一明示グループ内でのローカル優先度 `z_order` を更新する（大きいほど優先）。無効ハンドルは `CELG_ERR_INVALID_HANDLE`。`CELG_GROUP_NONE` 所属チャンクでも値は保持するが、優先度比較には影響しない。
 * `celg_chunk_create` / `celg_chunk_create_from_pixels` 失敗時:
-  * `out_id == NULL` を許容する（`celg_cursor_put_cells` のみ `out_id` 必須）。失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
+  * `out_id == NULL` を許容する（`celg_cursor_put_cells` / `celg_cursor_put_measured` も同様）。失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む。
 * `celg_group_chunk_count`:
   * `grid == NULL` または無効な `group` の場合は `0` を返す。
 * `celg_group_get_chunks`:
@@ -660,7 +667,8 @@ celg_status celg_cursor_put_measured(
   * `layout_mode == CELG_LAYOUT_CELL_SNAP` の場合: `advance_mode == CELG_LINE_ADVANCE_FIXED` なら `step = cursor->line_height`、それ以外（`MAX_HEIGHT` / `CELL_ROW_SNAP`）なら `step = max(cursor->line_height, cursor->current_line_height)`。`pos.y + step` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos.x = origin.x; pos.y += step; current_line_height = 0;`。
   * `layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS` の場合: `cell_w` / `cell_h` が正の有限値でなければ `CELG_ERR_INVALID_ARG`。`min_h = (double)line_height * (double)cell_h` に対し、`FIXED` なら `next_y = pos_px.y + min_h`、`MAX_HEIGHT` なら `next_y = pos_px.y + max(min_h, (double)current_line_height_px)`。`CELL_ROW_SNAP` の場合は、非二進小数 `cell_h` での行飛ばしを防ぐため、現在の `pos_px.y` が `cur_row = floor((double)pos_px.y / cell_h)` に対する格納境界値（`exact = cur_row * cell_h` 以上の最小 `float`、`row_to_float_ceil`）と一致していれば `cur_y = cur_row * cell_h` を起点とし（そうでなければ `cur_y = (double)pos_px.y`）、`next_row = ceil((cur_y + max(min_h, (double)current_line_height_px)) / cell_h)` を求めて `row_to_float_ceil(next_row * cell_h)` を格納する（2 進厳密表現可能な `cell_h` では単純式と一致する）。非有限または `floor(next_y / cell_h)` が `int32_t` 範囲外なら変更せず `CELG_ERR_OUT_OF_BOUNDS`。成功時 `pos_px = {origin_px.x, stored_next_y}; current_line_height_px = 0.0f;`、`pos` を `floor(pos_px / cell)` へ同期する（`CELL_ROW_SNAP` で境界一致時は `pos.y = (int32_t)next_row`）。
 * `celg_cursor_put_cells`:
-  * `grid == NULL || cursor == NULL || desc == NULL || out_id == NULL` または `cell_w <= 0 || cell_h <= 0`、不正な `cursor` 設定（`wrap_mode` / `advance_mode` / `bounds`）は `CELG_ERR_INVALID_ARG`。
+  * `grid == NULL || cursor == NULL || desc == NULL` または `cell_w <= 0 || cell_h <= 0`、不正な `cursor` 設定（`wrap_mode` / `advance_mode` / `bounds`）は `CELG_ERR_INVALID_ARG`。
+  * `out_id == NULL` を許容する（失敗時、`out_id != NULL` なら `CELG_CHUNK_NONE` を書き込む）。
   * セル座標側メンバのみを使用し、`pos_px` は変更しない（ピクセルカーソルと混用して続けて `celg_cursor_put_measured` を呼ぶと重なり得る）。
   * `wrap_mode == CELG_WRAP_CELL` のとき、実効折り返し領域（`cursor->bounds`、無制限なら所属グループ `effective_bounds`、未所属ならグリッド全体 `[0, 0, cols, rows)`）に対して `region_right = (int64_t)region.x + region.w` を求め、`pos.x >= region_right` または（行途中 `pos.x > origin.x` で `(int64_t)pos.x + cell_w > region_right`）なら仮想改行してから配置する（行頭で `cell_w > region.w` の場合は分割不可要素としてそのまま配置）。
   * `pos.x + cell_w` が `int32_t` を超える場合、または自動改行時の `pos.y + step` が `int32_t` 範囲を超える場合はチャンク生成前・カーソル変更前に `CELG_ERR_OUT_OF_BOUNDS`。

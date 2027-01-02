@@ -368,7 +368,7 @@ celg_status celg_cursor_put_cells(
     if (out_id != NULL) {
         *out_id = CELG_CHUNK_NONE;
     }
-    if (grid == NULL || cursor == NULL || desc == NULL || out_id == NULL ||
+    if (grid == NULL || cursor == NULL || desc == NULL ||
         cell_w <= 0 || cell_h <= 0 || !valid_settings(cursor)) {
         return CELG_ERR_INVALID_ARG;
     }

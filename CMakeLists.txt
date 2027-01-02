@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 project(celg VERSION 0.3.0 LANGUAGES C)
 
-option(CELG_BUILD_TESTS "Build the C11 tests" ON)
-option(CELG_BUILD_EXAMPLES "Build the C++20 examples" ON)
-option(CELG_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
+option(CELG_BUILD_TESTS "Build the C11 tests" ${PROJECT_IS_TOP_LEVEL})
+option(CELG_BUILD_EXAMPLES "Build the C++20 examples" ${PROJECT_IS_TOP_LEVEL})
+option(CELG_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${PROJECT_IS_TOP_LEVEL})
 option(CELG_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -33,7 +33,8 @@ function(celg_configure_target target)
         if(MSVC OR NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
             message(FATAL_ERROR "ASan + UBSan require GCC or Clang with GNU-style flags")
         endif()
-        set(flags -fsanitize=address,undefined -fno-omit-frame-pointer)
+        set(flags -fsanitize=address,undefined -fno-sanitize-recover=undefined
+            -fno-omit-frame-pointer)
         target_compile_options(${target} PRIVATE ${flags})
         target_link_options(${target} PUBLIC ${flags})
     endif()
@@ -46,6 +47,7 @@ add_library(celg STATIC
     src/celg_group.c
     src/celg_hit.c
     src/celg_nav.c)
+add_library(celg::celg ALIAS celg)
 target_include_directories(celg PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 celg_configure_target(celg)
 

@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A compact C++20 roguelike demonstrating how to build a complete, mouse- and keyboard-operable game interface on top of **`celg`** (v0.2.0) while keeping all game rules and rendering strictly decoupled from the core library.
+A compact C++20 roguelike demonstrating how to build a complete, mouse- and keyboard-operable game interface on top of **`celg`** (v0.3.0) while keeping all game rules and rendering strictly decoupled from the core library.
 
 ---
 

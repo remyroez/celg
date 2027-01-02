@@ -17,6 +17,10 @@
 * **重なりと選択優先度制御**: チャンク同士の被りやメニューウィンドウの重ね合わせに対応します。マウス選択時の優先度は設定変更可能とし、デフォルトは自然な描画順（左の大きいチャンクが右に被っても後配置の右チャンクが手前になる順序）に合わせた **後配置優先（Later Wins）** とします。
 * **グループ化とマウス／キーボード操作支援**: チャンクをグループ化してメニューや重ね合わせウィンドウを構築でき、「マウスクリック位置のセル／チャンク取得」および「選択中セル／チャンクから任意方向へ移動した際の遷移先取得」を提供します。
 
+## Non-goals（範囲外）
+
+次の項目は `celg` のスコープ外であり、ホスト側が担います：描画処理と描画順の決定、視界計算（FOV）、経路探索、マップ生成、Unicode の整形（shaping）と双方向テキスト（BiDi）、テキスト編集、スクロール状態の管理。
+
 ## 言語構成・マイルストーン
 
 * **ライブラリ本体**: **C11**（外部依存なし）
@@ -38,6 +42,14 @@ cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset san
 cmake --preset release && cmake --build --preset release && ctest --preset release
 cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON && cmake --build build/core-only && ctest --test-dir build/core-only --output-on-failure
 ```
+
+### CI で検証しているプラットフォーム
+
+| プラットフォーム | 対象 | 構成 |
+| --- | --- | --- |
+| Linux | C11 コアと C++20 サンプル | debug、sanitize（ASan + UBSan）、release、core-only |
+| macOS | C11 コアと C++20 サンプル | debug、sanitize（ASan + UBSan）、release、core-only |
+| Windows | C11 コアのみ | Debug、Release |
 
 ## ローグライクサンプル
 
@@ -104,6 +116,10 @@ Phase 2 では、単語単位で折り返してマウス直下のスパンを強
 nix develop .#web -c ./tools/build-web.sh
 python3 -m http.server --directory dist
 ```
+
+## セキュリティ報告
+
+セキュリティ上の問題は、GitHub Security Advisories（リポジトリの Security タブ）が利用できる場合はそちらへ、利用できない場合は Issue で報告してください。
 
 ## ライセンス
 

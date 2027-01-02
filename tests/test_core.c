@@ -125,6 +125,21 @@ static void check_moved_to_span(
 
 /* --- Grid --------------------------------------------------------------------- */
 
+static void test_status_name(void)
+{
+#define CHECK_NAME(status) CELG_CHECK(strcmp(celg_status_name(status), #status) == 0)
+    CHECK_NAME(CELG_OK);
+    CHECK_NAME(CELG_ERR_INVALID_ARG);
+    CHECK_NAME(CELG_ERR_INVALID_HANDLE);
+    CHECK_NAME(CELG_ERR_OUT_OF_MEMORY);
+    CHECK_NAME(CELG_ERR_OUT_OF_BOUNDS);
+    CHECK_NAME(CELG_ERR_UNSUPPORTED);
+    CHECK_NAME(CELG_ERR_BUFFER_TOO_SMALL);
+#undef CHECK_NAME
+    CELG_CHECK(strcmp(celg_status_name((celg_status)-1), "CELG_STATUS_UNKNOWN") == 0);
+    CELG_CHECK(strcmp(celg_status_name((celg_status)999), "CELG_STATUS_UNKNOWN") == 0);
+}
+
 static void test_grid_create_validation(void)
 {
     const celg_grid_config good = celg_grid_config_default();
@@ -645,7 +660,16 @@ static void test_cursor(void)
     CELG_CHECK_EQ(celg_cursor_put_cells(NULL, &cursor, &desc, 1, 1, &id), CELG_ERR_INVALID_ARG);
     CELG_CHECK_EQ(celg_cursor_put_cells(grid, NULL, &desc, 1, 1, &id), CELG_ERR_INVALID_ARG);
     CELG_CHECK_EQ(celg_cursor_put_cells(grid, &cursor, NULL, 1, 1, &id), CELG_ERR_INVALID_ARG);
-    CELG_CHECK_EQ(celg_cursor_put_cells(grid, &cursor, &desc, 1, 1, NULL), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_put_cells(grid, &cursor, &desc, 0, 1, NULL), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_cursor_put_cells(grid, &cursor, &desc, 1, 0, NULL), CELG_ERR_INVALID_ARG);
+    CELG_CHECK(cursor.pos.x == 2 && cursor.pos.y == 5);
+
+    /* out_id is optional. */
+    celg_cursor no_id = cursor;
+    const size_t before = celg_grid_chunk_count(grid);
+    CHECK_OK(celg_cursor_put_cells(grid, &no_id, &desc, 2, 3, NULL));
+    CELG_CHECK_EQ(celg_grid_chunk_count(grid), before + 1);
+    CELG_CHECK(no_id.pos.x == 4 && no_id.pos.y == 5 && no_id.current_line_height == 3);
     CELG_CHECK_EQ(celg_cursor_put_cells(grid, &cursor, &desc, 0, 1, &id), CELG_ERR_INVALID_ARG);
     CELG_CHECK_EQ(celg_cursor_put_cells(grid, &cursor, &desc, 1, 0, &id), CELG_ERR_INVALID_ARG);
     celg_chunk_desc bad_group = desc;
@@ -3856,6 +3880,7 @@ static void test_random_pixel_hits(void)
 
 int main(void)
 {
+    test_status_name();
     test_grid_create_validation();
     test_grid_resize_and_metrics();
     test_group_validation();

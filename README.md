@@ -21,6 +21,10 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 * **Configurable Overlap Priority**: Chunks and layered console windows may overlap. Draw order remains up to the host, while mouse hit-testing priority is configurable—defaulting to **Later Wins**, so clicking the overlap where an oversized left Chunk bleeds into its right neighbor naturally selects the right Chunk.
 * **Grouping & Dual Input Queries**: Chunks can be grouped into menus or layered retro-console windows. Hosts can query which cell or Chunk was clicked by mouse coordinates, or which cell/Chunk is reached when moving in an arbitrary direction from the current selection.
 
+## Non-goals
+
+The following are out of scope for `celg` and belong to the host: rendering and draw order, field of view (FOV), pathfinding, map generation, Unicode shaping and bidirectional text (BiDi), text editing, and scroll state management.
+
 ## Language & Milestones
 
 * **Core Library**: Pure **C11** (`celg_` API prefix, zero external dependencies, C++-friendly headers).
@@ -28,7 +32,7 @@ Standard terminals partition a screen into uniform character cells: narrow chara
 * **Phase 1 (implemented)**: Fixed-width cell layout powering a minimal playable roguelike operable seamlessly with **both mouse and keyboard**.
 * **Phase 2 (v0.2.0, implemented)** adds multi-span right-edge wrapping with `CELG_WRAP_CELL`, measured placement via `celg_measure_fn` and `celg_cursor_put_measured`, mixed-size row advancement via `celg_line_advance_mode`, and direct multi-span creation via `celg_chunk_create_spans`. Hit testing identifies the hit span, and directional navigation reports the destination span in `celg_nav_result.span_index`.
 * **Phase 3 (v0.3.0, implemented)** adds pixel-continuous layout (`CELG_LAYOUT_PIXEL_CONTINUOUS`), cell-row snapping for line advance (`CELG_LINE_ADVANCE_CELL_ROW_SNAP`), pixel-to-cell coverage via `celg_pixel_rect_to_cells`, direct placement via `celg_chunk_create_pixel_rect` and `celg_chunk_create_pixel_spans`, and pixel cursor initialization via `celg_cursor_init_pixels`. It also adds exact pixel hit testing with `celg_hit_test_pixel` and `celg_hit_test_pixel_all`, per-group overlap policies (`celg_group_overlap_policy`), chunk `z_order`, modal groups via `celg_grid_set_modal_group`, and the `console_ui` sample.
-* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–3 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), [Phase 2 review](docs/review-phase2.md), [Phase 3 review](docs/review-phase3.md) (Japanese), and [Changelog](CHANGELOG.md).
+* **Documentation**: [Architecture](docs/architecture.md), [Phase 1–3 API specification](docs/spec.md), [Phase 1 review](docs/review-phase1.md), [Phase 2 review](docs/review-phase2.md), [Phase 3 review](docs/review-phase3.md) (all of these, including the architecture and the specification, are written in Japanese), and [Changelog](CHANGELOG.md).
 
 ## Build & Test
 
@@ -42,6 +46,14 @@ cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset san
 cmake --preset release && cmake --build --preset release && ctest --preset release
 cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=ON -DCELG_WARNINGS_AS_ERRORS=ON && cmake --build build/core-only && ctest --test-dir build/core-only --output-on-failure
 ```
+
+### Platforms Verified in CI
+
+| Platform | Scope | Configurations |
+| --- | --- | --- |
+| Linux | C11 core and C++20 samples | debug, sanitize (ASan + UBSan), release, core-only |
+| macOS | C11 core and C++20 samples | debug, sanitize (ASan + UBSan), release, core-only |
+| Windows | C11 core only | Debug, Release |
 
 ## Roguelike Sample
 
@@ -108,6 +120,10 @@ Press `F` inside either demo to toggle live between the bundled TrueType font an
 nix develop .#web -c ./tools/build-web.sh
 python3 -m http.server --directory dist
 ```
+
+## Security
+
+Report security issues through GitHub Security Advisories (the repository's Security tab) where available, or otherwise through an Issue.
 
 ## License
 
