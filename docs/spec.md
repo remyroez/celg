@@ -620,6 +620,7 @@ celg_status celg_cursor_init_pixels(
     celg_wrap_mode wrap_mode,
     celg_cursor *out_cursor
 );
+celg_status celg_cursor_set_origin(celg_cursor *cursor, int32_t x, int32_t y);
 celg_status celg_cursor_set_bounds(celg_cursor *cursor, celg_rect_i32 bounds);
 celg_status celg_cursor_set_bounds_px(celg_cursor *cursor, celg_rect_f32 bounds_px);
 celg_status celg_cursor_set_layout_mode(celg_cursor *cursor, celg_layout_mode layout_mode);
@@ -658,6 +659,13 @@ celg_status celg_cursor_put_measured(
 * `celg_cursor_init_pixels`:
   * `grid == NULL || out_cursor == NULL || line_height <= 0`、`origin_px` / `bounds_px` が NaN・Inf、または `bounds_px.w < 0 || bounds_px.h < 0`、または片方のみ `0`、未定義 `wrap_mode` は `CELG_ERR_INVALID_ARG`。
   * `layout_mode = CELG_LAYOUT_PIXEL_CONTINUOUS` で初期化し、`bounds_px.w == 0 && bounds_px.h == 0` は無制限扱いとする。`origin` / `pos` は `floor(origin_px / cell)` に同期する（`int32_t` 範囲外なら `CELG_ERR_OUT_OF_BOUNDS`）。
+* `celg_cursor` の扱い: メンバの読み取りは可、変更は必ず関数経由で行う（直接書き込みは非サポート）。`celg_grid_resize` 後はカーソルを初期化し直すこと。0.x の間は構造体レイアウトが変わり得る。
+* `celg_cursor_set_origin`（セル座標指定）:
+  * 成功時は `origin = pos = {x, y}` とし、`current_line_height = 0`・`current_line_height_px = 0.0f` にリセットする。`bounds` / `bounds_px` は変更しない。
+  * `cursor == NULL` または未定義の `layout_mode` は `CELG_ERR_INVALID_ARG`。
+  * `CELG_LAYOUT_PIXEL_CONTINUOUS`: セル左上へスナップする（サブセル指定不可）。`cell_w` / `cell_h` が正の有限値でなければ（`celg_cursor_init` 後に本モードへ切り替えた `cell_w/h == 0` を含む）`CELG_ERR_INVALID_ARG`。`origin_px = pos_px = {x * cell_w, y * cell_h}` は、`floor(pos_px / cell)` が手前のセルへずれないよう X/Y とも上向きに `float` へ丸める。`float` の範囲を超える場合、および有限であっても単精度 `float` の精度上指定セルを正確に表せない（`floor(pos_px / cell)` が `(x, y)` と一致しない）場合は `CELG_ERR_OUT_OF_BOUNDS`。
+  * `CELG_LAYOUT_CELL_SNAP`: `cell_w == 0 && cell_h == 0`（`celg_cursor_init` 直後）ならピクセル座標は変更しない。両方が正の有限値なら上記と同じ丸めで `origin_px` / `pos_px` を同期する（範囲外・精度上表せない場合は `CELG_ERR_OUT_OF_BOUNDS`）。片方のみ 0、負、非有限は `CELG_ERR_INVALID_ARG`。
+  * 失敗時はカーソルを一切変更しない。
 * `celg_cursor_set_bounds` / `celg_cursor_set_bounds_px`:
   * `w == 0 && h == 0` は無制限扱い。負値または片方のみ `0`、NaN・Inf（`bounds_px`）は `CELG_ERR_INVALID_ARG`。
 * `celg_cursor_set_layout_mode` / `celg_cursor_set_wrap_mode` / `celg_cursor_set_line_advance_mode`:

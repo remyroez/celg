@@ -400,7 +400,8 @@ void Ui::build_log()
 
     celg_cursor cursor;
     check(celg_cursor_init_in_group(grid_.get(), log_group_, 1, &cursor), "log cursor");
-    cursor.origin = cursor.pos = {1, kMapH + 1}; // Below the rule, one column in.
+    // Below the rule, one column in.
+    check(celg_cursor_set_origin(&cursor, 1, kMapH + 1), "log origin");
     const WrapContext context{kMapW - 1, false};
 
     // Keep the newest messages that fit whole.
@@ -494,7 +495,7 @@ void Ui::build_popup()
     const int width = box.w - 6;
     celg_cursor cursor;
     check(celg_cursor_init_in_group(grid_.get(), popup_group_, 1, &cursor), "popup cursor");
-    cursor.origin = cursor.pos = {box.x + 3, first_row};
+    check(celg_cursor_set_origin(&cursor, box.x + 3, first_row), "popup origin");
     check(celg_cursor_set_bounds(&cursor, {box.x + 3, first_row, width, box.h}), "popup bounds");
     for (std::size_t i = 0; i < entries.size(); ++i) {
         CellData cell = make_cell(CellKind::MenuItem, entries[i].text, kText, kButtonBg);

@@ -36,6 +36,12 @@ static bool valid_settings_px(const celg_cursor *cursor)
            finite_vec2(cursor->pos_px);
 }
 
+static bool valid_cell_size(const celg_cursor *cursor)
+{
+    return isfinite(cursor->cell_w) && cursor->cell_w > 0.0f &&
+           isfinite(cursor->cell_h) && cursor->cell_h > 0.0f;
+}
+
 /* --- Pixel positions --------------------------------------------------------- */
 
 static celg_status cell_at(float pixel, float cell_size, int32_t *out_cell)
@@ -46,6 +52,17 @@ static celg_status cell_at(float pixel, float cell_size, int32_t *out_cell)
     }
     *out_cell = (int32_t)cell;
     return CELG_OK;
+}
+
+/* The smallest float that is not below an exact row boundary, so that the
+   stored position never falls into the row above. INFINITY if there is none. */
+static float row_to_float_ceil(double exact)
+{
+    if (!(fabs(exact) <= (double)FLT_MAX)) {
+        return INFINITY;
+    }
+    const float stored = (float)exact;
+    return (double)stored < exact ? nextafterf(stored, INFINITY) : stored;
 }
 
 /* Moves pos_px, and pos to the cell that contains it. Changes nothing if either
@@ -225,15 +242,36 @@ static celg_status newline_cells(celg_cursor *cursor)
     return CELG_OK;
 }
 
-/* The smallest float that is not below an exact row boundary, so that the
-   stored position never falls into the row above. INFINITY if there is none. */
-static float row_to_float_ceil(double exact)
+celg_status celg_cursor_set_origin(celg_cursor *cursor, int32_t x, int32_t y)
 {
-    if (!(fabs(exact) <= (double)FLT_MAX)) {
-        return INFINITY;
+    if (cursor == NULL || !celg_internal_valid_layout_mode(cursor->layout_mode)) {
+        return CELG_ERR_INVALID_ARG;
     }
-    const float stored = (float)exact;
-    return (double)stored < exact ? nextafterf(stored, INFINITY) : stored;
+    /* A CELL_SNAP cursor from celg_cursor_init has no cell size and no pixels. */
+    const bool in_pixels = cursor->layout_mode == CELG_LAYOUT_PIXEL_CONTINUOUS ||
+                           !(cursor->cell_w == 0.0f && cursor->cell_h == 0.0f);
+    celg_vec2_f32 px = {0.0f, 0.0f};
+    if (in_pixels) {
+        if (!valid_cell_size(cursor)) {
+            return CELG_ERR_INVALID_ARG;
+        }
+        px.x = row_to_float_ceil((double)x * (double)cursor->cell_w);
+        px.y = row_to_float_ceil((double)y * (double)cursor->cell_h);
+        /* Large coordinates exceed float precision: the stored position must
+           still map back to the requested cell. */
+        celg_cell_pos back = {0, 0};
+        if (!finite_vec2(px) || cell_at(px.x, cursor->cell_w, &back.x) != CELG_OK ||
+            cell_at(px.y, cursor->cell_h, &back.y) != CELG_OK || back.x != x || back.y != y) {
+            return CELG_ERR_OUT_OF_BOUNDS;
+        }
+        cursor->origin_px = px;
+        cursor->pos_px = px;
+    }
+    cursor->origin = (celg_cell_pos){x, y};
+    cursor->pos = cursor->origin;
+    cursor->current_line_height = 0;
+    cursor->current_line_height_px = 0.0f;
+    return CELG_OK;
 }
 
 /* Finds the first row boundary at or below pos_px.y + step. A position that was
@@ -256,8 +294,7 @@ static celg_status next_snapped_row(const celg_cursor *cursor, double step, int3
 
 static celg_status newline_pixels(celg_cursor *cursor)
 {
-    if (!isfinite(cursor->cell_w) || !(cursor->cell_w > 0.0f) ||
-        !isfinite(cursor->cell_h) || !(cursor->cell_h > 0.0f)) {
+    if (!valid_cell_size(cursor)) {
         return CELG_ERR_INVALID_ARG;
     }
     const double cell_h = (double)cursor->cell_h;

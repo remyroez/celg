@@ -2004,6 +2004,140 @@ static void test_cursor_settings(void)
     celg_grid_destroy(grid);
 }
 
+static void check_origin(const celg_cursor *c, int32_t x, int32_t y)
+{
+    CELG_CHECK(c->origin.x == x && c->origin.y == y && c->pos.x == x && c->pos.y == y);
+    CELG_CHECK(c->current_line_height == 0 && c->current_line_height_px == 0.0f);
+}
+
+/* The pixel position lies in cell (x, y), not in the one before it. */
+static void check_origin_px(const celg_cursor *c, int32_t x, int32_t y)
+{
+    check_origin(c, x, y);
+    CELG_CHECK(c->origin_px.x == c->pos_px.x && c->origin_px.y == c->pos_px.y);
+    CELG_CHECK(floor((double)c->pos_px.x / (double)c->cell_w) == (double)x);
+    CELG_CHECK(floor((double)c->pos_px.y / (double)c->cell_h) == (double)y);
+}
+
+static void check_origin_rejected(celg_cursor c, int32_t x, int32_t y, celg_status expected)
+{
+    const celg_cursor before = c;
+    CELG_CHECK_EQ(celg_cursor_set_origin(&c, x, y), expected);
+    CELG_CHECK(memcmp(&c, &before, sizeof c) == 0);
+}
+
+static celg_status measure_origin(const void *user_data, size_t user_data_size, size_t elem_offset,
+                                  size_t elem_count, float available_width_px,
+                                  celg_measure_result *out_result, void *ctx)
+{
+    (void)user_data;
+    (void)user_data_size;
+    (void)elem_offset;
+    (void)available_width_px;
+    (void)ctx;
+    out_result->width_px = 5.0f;
+    out_result->height_px = 1.0f;
+    out_result->elem_count = elem_count;
+    return CELG_OK;
+}
+
+static void test_cursor_set_origin(void)
+{
+    celg_grid *grid = make_grid(20, 10);
+    celg_chunk_desc desc = celg_chunk_desc_default();
+    celg_cursor c;
+
+    /* CELL_SNAP without a cell size leaves the pixel positions alone. */
+    CHECK_OK(celg_cursor_init(&c, 1, 2, 1));
+    CHECK_OK(celg_cursor_set_bounds(&c, (celg_rect_i32){1, 2, 3, 4}));
+    CHECK_OK(celg_cursor_set_bounds_px(&c, (celg_rect_f32){5.0f, 6.0f, 7.0f, 8.0f}));
+    CHECK_OK(celg_cursor_put_cells(grid, &c, &desc, 2, 3, NULL));
+    CHECK_OK(celg_cursor_set_origin(&c, -4, 7));
+    check_origin(&c, -4, 7);
+    CHECK_RECT(c.bounds, 1, 2, 3, 4);
+    CELG_CHECK(c.bounds_px.x == 5.0f && c.bounds_px.y == 6.0f && c.bounds_px.w == 7.0f &&
+               c.bounds_px.h == 8.0f);
+    CELG_CHECK(c.pos_px.x == 0.0f && c.pos_px.y == 0.0f && c.origin_px.x == 0.0f);
+    CHECK_OK(celg_cursor_set_origin(&c, INT32_MAX, INT32_MIN));
+    check_origin(&c, INT32_MAX, INT32_MIN);
+
+    /* A known cell size keeps them in step. */
+    CHECK_OK(celg_cursor_init_in_group(grid, CELG_GROUP_NONE, 1, &c));
+    c.current_line_height_px = 9.0f;
+    CHECK_OK(celg_cursor_set_origin(&c, 3, -2));
+    check_origin_px(&c, 3, -2);
+    CELG_CHECK(c.pos_px.x == 48.0f && c.pos_px.y == -32.0f);
+    CHECK_RECT(c.bounds, 0, 0, 20, 10);
+
+    /* Cell sizes that are not binary fractions. */
+    CHECK_OK(celg_grid_resize(grid, 20, 10, 13.3f, 1.1f));
+    CHECK_OK(celg_cursor_init_pixels(grid, (celg_vec2_f32){0.0f, 0.0f},
+                                     (celg_rect_f32){0.0f, 0.0f, 0.0f, 0.0f}, 1,
+                                     CELG_WRAP_NONE, &c));
+    for (int32_t i = -2000; i <= 2000; ++i) {
+        CHECK_OK(celg_cursor_set_origin(&c, i, -i));
+        check_origin_px(&c, i, -i);
+    }
+    desc.elem_length = 1;
+    CHECK_OK(celg_cursor_set_line_advance_mode(&c, CELG_LINE_ADVANCE_CELL_ROW_SNAP));
+    for (int32_t i = -7; i <= 7; ++i) {
+        celg_chunk_id id;
+        celg_chunk_info info;
+        CHECK_OK(celg_cursor_set_origin(&c, i, i));
+        CHECK_OK(celg_cursor_put_measured(grid, &c, &desc, measure_origin, NULL, &id));
+        CHECK_OK(celg_chunk_get_info(grid, id, &info));
+        CELG_CHECK(info.cell_rect.x == i && info.cell_rect.y == i);
+        CHECK_OK(celg_cursor_newline(&c));
+        CELG_CHECK(c.pos.x == i && c.pos.y == i + 1 && c.pos_px.x == c.origin_px.x);
+    }
+
+    CELG_CHECK_EQ(celg_cursor_set_origin(NULL, 0, 0), CELG_ERR_INVALID_ARG);
+    celg_cursor bad = c;
+    bad.layout_mode = (celg_layout_mode)2;
+    check_origin_rejected(bad, 1, 1, CELG_ERR_INVALID_ARG);
+    CHECK_OK(celg_cursor_init(&bad, 1, 1, 1));
+    CHECK_OK(celg_cursor_set_layout_mode(&bad, CELG_LAYOUT_PIXEL_CONTINUOUS));
+    check_origin_rejected(bad, 2, 2, CELG_ERR_INVALID_ARG);
+    const float broken[] = {0.0f, -1.0f, INFINITY, NAN};
+    const celg_layout_mode modes[] = {CELG_LAYOUT_CELL_SNAP, CELG_LAYOUT_PIXEL_CONTINUOUS};
+    for (size_t m = 0; m < 2; ++m) {
+        for (size_t i = 0; i < sizeof broken / sizeof broken[0]; ++i) {
+            bad = c;
+            bad.layout_mode = modes[m];
+            bad.cell_w = broken[i];
+            check_origin_rejected(bad, 2, 2, CELG_ERR_INVALID_ARG);
+            bad = c;
+            bad.layout_mode = modes[m];
+            bad.cell_h = broken[i];
+            check_origin_rejected(bad, 2, 2, CELG_ERR_INVALID_ARG);
+        }
+        bad = c;
+        bad.layout_mode = modes[m];
+        bad.cell_w = FLT_MAX;
+        check_origin_rejected(bad, 2, 0, CELG_ERR_OUT_OF_BOUNDS);
+        check_origin_rejected(bad, -2, 0, CELG_ERR_OUT_OF_BOUNDS);
+        bad.cell_w = 1.0f;
+        bad.cell_h = FLT_MAX;
+        check_origin_rejected(bad, 0, 2, CELG_ERR_OUT_OF_BOUNDS);
+
+        /* Finite, but too coarse as a float to stay in the requested cell. */
+        const struct {
+            float cell;
+            int32_t v;
+        } coarse[] = {{1.0f, 16777217}, {1.0f, -16777217}, {1.0f, INT32_MAX},
+                      {13.3f, 16777215}, {1.1f, 16777215}};
+        for (size_t i = 0; i < sizeof coarse / sizeof coarse[0]; ++i) {
+            bad = c;
+            bad.layout_mode = modes[m];
+            bad.cell_w = coarse[i].cell;
+            bad.cell_h = coarse[i].cell;
+            check_origin_rejected(bad, coarse[i].v, 0, CELG_ERR_OUT_OF_BOUNDS);
+            check_origin_rejected(bad, 0, coarse[i].v, CELG_ERR_OUT_OF_BOUNDS);
+        }
+    }
+    celg_grid_destroy(grid);
+}
+
 static void put(celg_grid *grid, celg_cursor *c, celg_group_id group, int32_t w, int32_t h,
                 int32_t x, int32_t y)
 {
@@ -3906,6 +4040,7 @@ int main(void)
     test_create_spans();
     test_span_memory();
     test_cursor_settings();
+    test_cursor_set_origin();
     test_cursor_wrap_cells();
     test_measured_spans();
     test_measured_edges();

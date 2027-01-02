@@ -55,6 +55,21 @@ jobs:
             }
             END { exit (bad || !count) }
           '
+      - name: Use as a CMake subproject
+        shell: bash
+        run: |
+          consumer=$(mktemp -d)
+          cat > "$consumer/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.21)
+          project(consumer LANGUAGES C)
+          add_subdirectory("${CELG_SOURCE}" celg)
+          add_executable(consumer "${CELG_SOURCE}/examples/minimal/main.c")
+          target_link_libraries(consumer PRIVATE celg::celg)
+          CMAKE
+          # CELG_SOURCE only locates the checkout; no celg option is set.
+          cmake -S "$consumer" -B "$consumer/build" -G Ninja -DCELG_SOURCE="$GITHUB_WORKSPACE"
+          cmake --build "$consumer/build"
+          "$consumer/build/consumer"
       - name: Link a C++20 consumer
         run: |
           cat > build/header.cpp <<'CPP'

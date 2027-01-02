@@ -58,8 +58,16 @@ if(CELG_MATH_LIB)
     target_link_libraries(celg PRIVATE "${CELG_MATH_LIB}")
 endif()
 
+# The smallest C11 host; needs neither C++ nor SDL.
+if(CELG_BUILD_TESTS OR CELG_BUILD_EXAMPLES)
+    add_executable(celg_minimal examples/minimal/main.c)
+    target_link_libraries(celg_minimal PRIVATE celg::celg)
+    celg_configure_target(celg_minimal)
+endif()
+
 if(CELG_BUILD_TESTS)
     enable_testing()
+    add_test(NAME minimal COMMAND celg_minimal)
     add_executable(test_smoke tests/test_smoke.c)
     target_link_libraries(test_smoke PRIVATE celg)
     celg_configure_target(test_smoke)

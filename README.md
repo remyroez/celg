@@ -55,6 +55,47 @@ cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=O
 | macOS | C11 core and C++20 samples | debug, sanitize (ASan + UBSan), release, core-only |
 | Windows | C11 core only | Debug, Release |
 
+## Using celg from CMake
+
+Add the source tree with `add_subdirectory` and link `celg::celg`. As a subproject (`PROJECT_IS_TOP_LEVEL` is off), tests and samples are disabled by default, so neither SDL nor a C++ compiler is needed.
+
+```cmake
+add_subdirectory(third_party/celg)
+target_link_libraries(your_app PRIVATE celg::celg)
+```
+
+Or fetch it:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(celg
+    GIT_REPOSITORY https://github.com/remyroez/celg.git
+    GIT_TAG main) # Pin a commit or tag for reproducible builds.
+FetchContent_MakeAvailable(celg)
+target_link_libraries(your_app PRIVATE celg::celg)
+```
+
+The core of a host looks like this (error checks omitted). See [`examples/minimal/main.c`](examples/minimal/main.c) for the complete C11 program.
+
+```c
+celg_grid_config config = celg_grid_config_default(); /* 80x24 cells */
+celg_grid *grid = NULL;
+celg_grid_create(&config, &grid);
+
+celg_chunk_desc desc = celg_chunk_desc_default();
+desc.cell_rect = (celg_rect_i32){2, 1, 6, 1};
+celg_chunk_id start;
+celg_chunk_create(grid, &desc, &start);
+
+celg_hit_result hit;
+celg_hit_test_cell(grid, 3, 1, &hit); /* hit.chunk is start */
+
+celg_nav_result next;
+celg_nav_move_chunk(grid, start, CELG_DIR_E, NULL, &next); /* nothing there yet */
+
+celg_grid_destroy(grid);
+```
+
 ## Roguelike Sample
 
 See the sample guides for architecture notes, symbols, and full controls: [English](examples/roguelike/README.md) | [日本語](examples/roguelike/README.ja.md).

@@ -51,6 +51,47 @@ cmake -B build/core-only -G Ninja -DCELG_BUILD_EXAMPLES=OFF -DCELG_BUILD_TESTS=O
 | macOS | C11 コアと C++20 サンプル | debug、sanitize（ASan + UBSan）、release、core-only |
 | Windows | C11 コアのみ | Debug、Release |
 
+## CMake からの組み込み
+
+ソースツリーを `add_subdirectory` で取り込み、`celg::celg` をリンクします。サブプロジェクトとして取り込んだ場合（`PROJECT_IS_TOP_LEVEL` がオフ）はテストとサンプルが既定で無効になるため、SDL も C++ コンパイラも不要です。
+
+```cmake
+add_subdirectory(third_party/celg)
+target_link_libraries(your_app PRIVATE celg::celg)
+```
+
+`FetchContent` を使う場合：
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(celg
+    GIT_REPOSITORY https://github.com/remyroez/celg.git
+    GIT_TAG main) # 再現性が必要ならコミットかタグに固定してください。
+FetchContent_MakeAvailable(celg)
+target_link_libraries(your_app PRIVATE celg::celg)
+```
+
+ホスト側の要点は次のとおりです（エラーチェックは省略）。完全な C11 プログラムは [`examples/minimal/main.c`](examples/minimal/main.c) を参照してください。
+
+```c
+celg_grid_config config = celg_grid_config_default(); /* 80x24 cells */
+celg_grid *grid = NULL;
+celg_grid_create(&config, &grid);
+
+celg_chunk_desc desc = celg_chunk_desc_default();
+desc.cell_rect = (celg_rect_i32){2, 1, 6, 1};
+celg_chunk_id start;
+celg_chunk_create(grid, &desc, &start);
+
+celg_hit_result hit;
+celg_hit_test_cell(grid, 3, 1, &hit); /* hit.chunk is start */
+
+celg_nav_result next;
+celg_nav_move_chunk(grid, start, CELG_DIR_E, NULL, &next); /* nothing there yet */
+
+celg_grid_destroy(grid);
+```
+
 ## ローグライクサンプル
 
 解説・記号一覧・詳細な操作説明はサンプルの README を参照してください：[English](examples/roguelike/README.md) | [日本語](examples/roguelike/README.ja.md)。

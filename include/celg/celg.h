@@ -354,6 +354,16 @@ celg_status celg_grid_get_groups(
 /* Chunks                                                                   */
 /* ------------------------------------------------------------------------ */
 
+/*
+ * Which function creates a chunk:
+ *   one cell rectangle                  celg_chunk_create
+ *   a cell position and a pixel size    celg_chunk_create_from_pixels
+ *   several cell rectangles             celg_chunk_create_spans
+ *   one / several pixel rectangles      celg_chunk_create_pixel_rect / _pixel_spans
+ *   a cell size, placed by a cursor     celg_cursor_put_cells
+ *   elements measured and wrapped       celg_cursor_put_measured
+ */
+
 typedef struct celg_chunk_desc {
     celg_group_id group;
     celg_rect_i32 cell_rect;
@@ -514,6 +524,10 @@ celg_status celg_group_get_chunks(
  * In CELG_LAYOUT_PIXEL_CONTINUOUS the *_px members are authoritative. `pos`
  * follows as the cell that contains pos_px, and `bounds` only applies while
  * bounds_px is unlimited (w == 0 && h == 0).
+ *
+ * Members may be read, but change them only through the functions below; writing
+ * to them directly is not supported. Initialize the cursor again after
+ * celg_grid_resize. The layout of this struct may change during 0.x.
  */
 typedef struct celg_cursor {
     celg_cell_pos origin;
@@ -558,6 +572,14 @@ celg_status celg_cursor_init_pixels(
     celg_wrap_mode wrap_mode,
     celg_cursor *out_cursor
 );
+/* Moves the row start and the position to cell (x, y), and starts an empty row.
+   The bounds are kept. The pixel members follow, snapped to the top left of the
+   cell (rounded up to a float), unless this is a CELL_SNAP cursor without a cell
+   size. CELG_ERR_INVALID_ARG for an undefined layout mode or an unusable cell
+   size, which includes 0 in PIXEL_CONTINUOUS; CELG_ERR_OUT_OF_BOUNDS when the
+   pixel position exceeds the float range, or is too coarse as a float to map
+   back to cell (x, y). Failure changes nothing. */
+celg_status celg_cursor_set_origin(celg_cursor *cursor, int32_t x, int32_t y);
 celg_status celg_cursor_set_bounds(celg_cursor *cursor, celg_rect_i32 bounds);
 celg_status celg_cursor_set_bounds_px(celg_cursor *cursor, celg_rect_f32 bounds_px);
 /* Does not convert positions: cell placements leave pos_px alone, so switch
