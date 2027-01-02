@@ -41,7 +41,7 @@ private:
 
     bool try_ttf(const char *path);
     void fill(const SDL_FRect &rect, Rgb color);
-    void draw_chunk(const celg_grid *grid, celg_chunk_id id, FontMode mode);
+    void draw_span(const celg_grid *grid, const celg_stack_entry &entry, FontMode mode);
     void draw_glyph(char c, float x, float y, float scale, Rgb color, FontMode mode);
 
     SDL_Renderer *sdl_;

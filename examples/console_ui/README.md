@@ -11,7 +11,7 @@ A C++20 retro multi-window console built on **`celg`** (v0.3.0): proportional te
 | Files | Responsibility |
 | --- | --- |
 | `app.hpp`, `app.cpp` | Builds the grid, windows and chunks; handles hit-testing, dragging, commands, modal state and focus navigation. Draws nothing. |
-| `renderer.hpp`, `renderer.cpp` | Draws groups and spans back to front in the library's hit priority order, plus the cell overlay. |
+| `renderer.hpp`, `renderer.cpp` | Draws window backgrounds and spans back to front, as ordered by `celg_grid_get_stack`, plus the cell overlay. |
 | `fonts.hpp`, `fonts.cpp` | Proportional text metrics from `SDL3_ttf` or the bitmap atlas; used by the `celg_measure_fn` and the renderer. |
 | `bitmap_font.hpp`, `bitmap_font.cpp` | Built-in variable-width ASCII font (5×7 shapes trimmed per glyph, 7 columns for `M W m w`). |
 | `smoke.hpp`, `smoke.cpp` | Headless automated checks (`--headless-smoke`, CTest `console_ui_smoke`). |
@@ -21,7 +21,7 @@ A C++20 retro multi-window console built on **`celg`** (v0.3.0): proportional te
 
 ### Draw order
 
-Visual stacking has to match hit-testing when policies change, so the renderer sorts spans by the mirror image of `docs/spec.md` §7.2: `layer`; window `order_seq` (reversed when the grid is `EARLIER_WINS`); background before chunks; `z_order`; chunk `order_seq` and `span_index` (both reversed when the window's effective policy is `EARLIER_WINS`); chunk index.
+Visual stacking has to match hit-testing when policies change, so the renderer does no sorting of its own: `celg_grid_get_stack` lists window backgrounds and spans in hit priority order (`docs/spec.md` §7.2 and §7.4), and the renderer walks that list backwards. What to draw remains its decision; for example, it dims everything drawn so far just before it reaches the modal window.
 
 ---
 

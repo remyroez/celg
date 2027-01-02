@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
-#include <tuple>
+#include <ranges>
 #include <vector>
 
 namespace rogue {
@@ -32,21 +32,6 @@ Rgb brighten(Rgb c, int amount)
     };
     return {add(c.r), add(c.g), add(c.b)};
 }
-
-struct DrawItem {
-    std::int32_t layer = 0;
-    std::uint64_t container_seq = 0;
-    bool is_chunk = false;
-    std::uint64_t chunk_seq = 0;
-    celg_chunk_id chunk{};
-    SDL_FRect background{};
-    Rgb color;
-
-    [[nodiscard]] auto key() const
-    {
-        return std::tie(layer, container_seq, is_chunk, chunk_seq);
-    }
-};
 
 } // namespace
 
@@ -170,10 +155,10 @@ void Renderer::draw_glyph(char c, float x, float y, float scale, Rgb color, Font
     SDL_RenderTexture(sdl_, atlas_.get(), &src, &dst);
 }
 
-void Renderer::draw_chunk(const celg_grid *grid, celg_chunk_id id, FontMode mode)
+void Renderer::draw_span(const celg_grid *grid, const celg_stack_entry &entry, FontMode mode)
 {
     std::size_t size = 0;
-    const void *bytes = celg_chunk_user_data(grid, id, &size);
+    const void *bytes = celg_chunk_user_data(grid, entry.chunk, &size);
     if (size != sizeof(CellData)) {
         return;
     }
@@ -185,101 +170,53 @@ void Renderer::draw_chunk(const celg_grid *grid, celg_chunk_id id, FontMode mode
         bg = {230, 200, 90};
         fg = {20, 20, 20};
     }
-    const bool hovered = (cell.flags & kFlagHover) != 0;
-
-    std::size_t total = 0;
-    check(celg_chunk_get_spans(grid, id, nullptr, 0, &total), "count spans");
-    std::vector<celg_span> spans(total);
-    check(celg_chunk_get_spans(grid, id, spans.data(), spans.size(), nullptr), "get spans");
-
-    const std::string_view text(cell.text);
-    for (std::size_t i = 0; i < spans.size(); ++i) {
-        const celg_span &span = spans[i];
+    if ((cell.flags & kFlagHover) != 0) {
         // A hovered chunk glows softly, the span under the mouse strongly.
-        Rgb span_bg = bg;
-        if (hovered) {
-            const bool exact =
-                spans.size() == 1 || static_cast<std::int32_t>(i) == cell.hover_span;
-            span_bg = brighten(bg, exact ? 60 : 24);
+        const bool exact = static_cast<std::int32_t>(entry.span_index) == cell.hover_span;
+        bg = brighten(bg, exact ? 60 : 24);
+    }
+    const celg_span &span = entry.span;
+    const celg_rect_f32 &r = span.pixel_rect;
+    fill({r.x, r.y, r.w, r.h}, bg);
+
+    // Two-row spans hold double-size characters.
+    const std::int32_t scale = span.cell_rect.h;
+    const auto glyph_scale = static_cast<float>(scale);
+    const std::string_view text(cell.text);
+    const std::string_view slice =
+        text.substr(std::min(span.elem_offset, text.size()), span.elem_length);
+    for (std::size_t n = 0; n < slice.size(); ++n) {
+        const std::int32_t col = static_cast<std::int32_t>(n) * scale;
+        if (col + scale > span.cell_rect.w) {
+            break; // Only a swallowed space can be left over.
         }
-        const celg_rect_f32 &r = span.pixel_rect;
-        fill({r.x, r.y, r.w, r.h}, span_bg);
-        // Two-row spans hold double-size characters.
-        const std::int32_t scale = span.cell_rect.h;
-        const std::size_t begin = std::min(span.elem_offset, text.size());
-        const std::string_view slice = text.substr(begin, span.elem_length);
-        for (std::size_t n = 0; n < slice.size(); ++n) {
-            const std::int32_t col = static_cast<std::int32_t>(n) * scale;
-            if (col + scale > span.cell_rect.w) {
-                break; // Only a swallowed space can be left over.
-            }
-            const float x = r.x + static_cast<float>(col) * kCellW;
-            const auto glyph_scale = static_cast<float>(scale);
-            draw_glyph(slice[n], x, r.y, glyph_scale, fg, mode);
-            if ((cell.flags & kFlagBold) != 0) {
-                draw_glyph(slice[n], x + glyph_scale, r.y, glyph_scale, fg, mode);
-            }
+        const float x = r.x + static_cast<float>(col) * kCellW;
+        draw_glyph(slice[n], x, r.y, glyph_scale, fg, mode);
+        if ((cell.flags & kFlagBold) != 0) {
+            draw_glyph(slice[n], x + glyph_scale, r.y, glyph_scale, fg, mode);
         }
     }
 }
 
 void Renderer::draw(const celg_grid *grid, FontMode mode)
 {
-    std::vector<DrawItem> items;
-
-    std::vector<celg_group_id> groups(celg_grid_group_count(grid));
-    check(celg_grid_get_groups(grid, groups.data(), groups.size(), nullptr), "get groups");
-    celg_grid_metrics metrics;
-    check(celg_grid_get_metrics(grid, &metrics), "metrics");
-    for (const celg_group_id id : groups) {
-        celg_group_info info;
-        check(celg_group_get_info(grid, id, &info), "group info");
-        if (!info.visible || !info.opaque) {
-            continue;
-        }
-        const celg_rect_i32 &b = info.effective_bounds;
-        DrawItem item;
-        item.layer = info.layer;
-        item.container_seq = info.order_seq;
-        item.background = {static_cast<float>(b.x) * metrics.cell_w,
-                           static_cast<float>(b.y) * metrics.cell_h,
-                           static_cast<float>(b.w) * metrics.cell_w,
-                           static_cast<float>(b.h) * metrics.cell_h};
-        item.color = group_background(info.tag);
-        items.push_back(item);
-    }
-
-    for (const celg_chunk_id id : all_chunks(grid)) {
-        celg_chunk_info info;
-        check(celg_chunk_get_info(grid, id, &info), "chunk info");
-        DrawItem item;
-        item.is_chunk = true;
-        item.chunk = id;
-        item.chunk_seq = info.order_seq;
-        item.container_seq = info.order_seq;
-        bool visible = info.visible;
-        if (!celg_group_id_is_none(info.group)) {
-            celg_group_info group;
-            check(celg_group_get_info(grid, info.group, &group), "group info");
-            item.layer = group.layer;
-            item.container_seq = group.order_seq;
-            visible = visible && group.visible;
-        }
-        if (visible) {
-            items.push_back(item);
-        }
-    }
-
-    std::ranges::sort(items, [](const DrawItem &a, const DrawItem &b) { return a.key() < b.key(); });
+    std::size_t total = 0;
+    check(celg_grid_get_stack(grid, nullptr, 0, &total), "count stack");
+    std::vector<celg_stack_entry> stack(total);
+    check(celg_grid_get_stack(grid, stack.data(), stack.size(), nullptr), "get stack");
 
     SDL_SetRenderDrawColor(sdl_, 0, 0, 0, 255);
     SDL_RenderClear(sdl_);
-    for (const DrawItem &item : items) {
-        if (item.is_chunk) {
-            draw_chunk(grid, item.chunk, mode);
-        } else {
-            fill(item.background, item.color);
+    // The stack starts at the front, so draw it in reverse.
+    for (const celg_stack_entry &entry : stack | std::views::reverse) {
+        if (entry.kind == CELG_HIT_CHUNK) {
+            draw_span(grid, entry, mode);
+            continue;
         }
+        celg_group_info info;
+        check(celg_group_get_info(grid, entry.group, &info), "group info");
+        const celg_rect_f32 &r = entry.span.pixel_rect;
+        fill({r.x, r.y, r.w, r.h}, group_background(info.tag));
     }
 }
 

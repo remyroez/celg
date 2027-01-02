@@ -9,6 +9,7 @@
 #include "celg_internal.h" /* Only for forcing slot generations. */
 #include "test_harness.h"
 #include "test_allocator.h"
+#include "test_stack.h"
 
 #define CHECK_OK(expr) CELG_CHECK_EQ((expr), CELG_OK)
 #define CHECK_RECT(r, rx, ry, rw, rh) \
@@ -4012,6 +4013,204 @@ static void test_random_pixel_hits(void)
     }
 }
 
+/* --- Stack ------------------------------------------------------------------ */
+
+static void check_entry(
+    const celg_stack_entry *entry, celg_group_id group, celg_chunk_id chunk, size_t span_index)
+{
+    CELG_CHECK_EQ(entry->kind, celg_chunk_id_is_none(chunk) ? CELG_HIT_GROUP_BACKGROUND
+                                                            : CELG_HIT_CHUNK);
+    CELG_CHECK(celg_group_id_eq(entry->group, group));
+    CELG_CHECK(celg_chunk_id_eq(entry->chunk, chunk));
+    CELG_CHECK_EQ(entry->span_index, span_index);
+}
+
+static void test_stack_arguments(void)
+{
+    celg_grid *grid = make_grid(10, 10);
+    celg_stack_entry entries[4];
+    size_t total = 99;
+
+    /* Empty: nothing to report, so no buffer is too small. */
+    CHECK_OK(celg_grid_get_stack(grid, NULL, 0, &total));
+    CELG_CHECK_EQ(total, 0);
+    total = 99;
+    CHECK_OK(celg_grid_get_stack(grid, entries, 0, &total));
+    CELG_CHECK_EQ(total, 0);
+    total = 99;
+    CHECK_OK(celg_grid_get_stack(grid, entries, 4, &total));
+    CELG_CHECK_EQ(total, 0);
+    CHECK_OK(celg_grid_get_stack(grid, NULL, 0, NULL));
+    CELG_CHECK_EQ(check_stack(grid, entries, 4), 0);
+
+    add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    total = 99;
+    CELG_CHECK_EQ(celg_grid_get_stack(NULL, entries, 4, &total), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_grid_get_stack(NULL, NULL, 0, &total), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(celg_grid_get_stack(grid, NULL, 1, &total), CELG_ERR_INVALID_ARG);
+    CELG_CHECK_EQ(total, 99);
+    CELG_CHECK_EQ(check_stack(grid, entries, 4), 2);
+
+    celg_grid_clear(grid);
+    CELG_CHECK_EQ(check_stack(grid, entries, 4), 0);
+    celg_grid_destroy(grid);
+}
+
+static void test_stack_contents(void)
+{
+    tracker t = {0};
+    celg_grid *grid = make_pixel_grid(&t, 10.5f, 20.0f);
+    celg_grid_metrics metrics;
+    CHECK_OK(celg_grid_get_metrics(grid, &metrics));
+
+    /* Left out: hidden groups with all they contain, hidden chunks, backgrounds
+       of groups that are not opaque, and destroyed elements. */
+    const celg_group_id hidden = add_group(grid, (celg_rect_i32){0, 0, 4, 4}, 9, true);
+    add_chunk(grid, hidden, 0, 0, 1, 1);
+    CHECK_OK(celg_group_set_visible(grid, hidden, false));
+    const celg_group_id clear = add_group(grid, (celg_rect_i32){0, 0, 4, 4}, 3, false);
+    CHECK_OK(celg_chunk_set_visible(grid, add_chunk(grid, clear, 0, 0, 1, 1), false));
+    CHECK_OK(celg_chunk_destroy(grid, add_chunk(grid, clear, 0, 0, 1, 1)));
+    const celg_group_id gone = add_group(grid, (celg_rect_i32){0, 0, 4, 4}, 3, true);
+    add_chunk(grid, gone, 0, 0, 1, 1);
+    CHECK_OK(celg_group_destroy(grid, gone));
+
+    /* Included although nothing can hit them: a chunk that is not interactive,
+       chunks outside the grid, and a span without an area. */
+    const celg_chunk_id label = add_chunk(grid, clear, 1, 1, 2, 1);
+    CHECK_OK(celg_chunk_set_interactive(grid, label, false));
+    const celg_chunk_id outside = add_chunk(grid, clear, -50, 1000, 2, 1);
+    const celg_chunk_id empty = add_pixels(grid, clear, (celg_rect_f32){3.25f, 4.5f, 0.0f, 0.0f});
+    /* Backgrounds are not clipped, and unlimited bounds are resolved. */
+    const celg_group_id wide = add_group(grid, (celg_rect_i32){-3, -2, 500, 400}, 2, true);
+    const celg_group_id whole = add_group(grid, (celg_rect_i32){0, 0, 0, 0}, 1, true);
+
+    celg_stack_entry entries[8];
+    const size_t calls = t.calls;
+    t.fail_at = calls + 1; /* Any allocation would fail, and be counted. */
+    CELG_CHECK_EQ(check_stack(grid, entries, 8), 5);
+    CELG_CHECK_EQ(t.calls, calls); /* Counts reallocations as well. */
+    t.fail_at = 0;
+
+    check_entry(&entries[0], clear, empty, 0);
+    check_entry(&entries[1], clear, outside, 0);
+    check_entry(&entries[2], clear, label, 0);
+    for (size_t i = 0; i < 3; ++i) {
+        celg_stack_entry expected = entries[i];
+        CHECK_OK(celg_chunk_get_spans(grid, entries[i].chunk, &expected.span, 1, NULL));
+        CELG_CHECK(same_stack_entry(&entries[i], &expected));
+    }
+    CHECK_RECT(entries[0].span.pixel_rect, 3.25f, 4.5f, 0.0f, 0.0f);
+    CHECK_RECT(entries[1].span.cell_rect, -50, 1000, 2, 1);
+
+    check_entry(&entries[3], wide, CELG_CHUNK_NONE, 0);
+    CHECK_RECT(entries[3].span.cell_rect, -3, -2, 500, 400);
+    CHECK_RECT(entries[3].span.pixel_rect, -31.5f, -40.0f, 5250.0f, 8000.0f);
+    check_entry(&entries[4], whole, CELG_CHUNK_NONE, 0);
+    CHECK_RECT(entries[4].span.cell_rect, 0, 0, metrics.cols, metrics.rows);
+    CHECK_RECT(entries[4].span.pixel_rect, 0.0f, 0.0f,
+               metrics.total_width_px, metrics.total_height_px);
+    for (size_t i = 3; i < 5; ++i) {
+        CELG_CHECK(entries[i].span.elem_offset == 0 && entries[i].span.elem_length == 0);
+    }
+    celg_grid_destroy(grid);
+    CELG_CHECK(t.live == 0 && t.bytes == 0);
+}
+
+/* Each comparison of the priority order decides at least one neighbouring pair. */
+static void test_stack_priority(void)
+{
+    celg_grid *grid = make_grid(20, 10);
+    const celg_rect_i32 area = {0, 0, 5, 5};
+    const celg_rect_i32 rects[] = {{0, 0, 1, 1}, {9, 9, 1, 1}, {0, 0, 1, 1}};
+    const celg_group_id top = add_group(grid, area, 3, false);
+    const celg_group_id low = add_group(grid, area, -1, true);
+    const celg_group_id a = add_group(grid, area, 0, true);
+    const celg_chunk_id loose = add_chunk(grid, CELG_GROUP_NONE, 0, 0, 1, 1);
+    const celg_group_id b = add_group(grid, area, 0, true);
+    const celg_chunk_id pinned = add_chunk(grid, a, 0, 0, 1, 1);
+    const celg_chunk_id plain = add_chunk(grid, a, 0, 0, 1, 1);
+    const celg_chunk_id parts = add_spans(grid, a, rects, 3);
+    const celg_chunk_id sunk = add_chunk(grid, a, 0, 0, 1, 1);
+    const celg_chunk_id in_b = add_chunk(grid, b, 0, 0, 1, 1);
+    const celg_chunk_id in_top = add_chunk(grid, top, 0, 0, 1, 1);
+    CHECK_OK(celg_chunk_set_z_order(grid, pinned, 5));
+    CHECK_OK(celg_chunk_set_z_order(grid, sunk, INT32_MIN));
+    CHECK_OK(celg_chunk_set_z_order(grid, loose, INT32_MAX)); /* No effect without a group. */
+
+    for (int grid_policy = 0; grid_policy < 2; ++grid_policy) {
+        CHECK_OK(celg_grid_set_overlap_policy(grid, (celg_overlap_policy)grid_policy));
+        for (int group_policy = 0; group_policy < 3; ++group_policy) {
+            CHECK_OK(celg_group_set_overlap_policy(
+                grid, a, (celg_group_overlap_policy)group_policy));
+            const bool earlier = group_policy == 0 ? grid_policy == 1 : group_policy == 2;
+            celg_stack_entry entries[16];
+            CELG_CHECK_EQ(check_stack(grid, entries, 16), 12);
+
+            check_entry(&entries[0], top, in_top, 0);
+            const size_t at_a = grid_policy == 1 ? 1 : 4;
+            const size_t at_loose = grid_policy == 1 ? 8 : 3;
+            const size_t at_b = grid_policy == 1 ? 9 : 1;
+            check_entry(&entries[at_a], a, pinned, 0);
+            check_entry(&entries[at_a + (earlier ? 1 : 4)], a, plain, 0);
+            for (size_t i = 0; i < 3; ++i) {
+                check_entry(&entries[at_a + (earlier ? 2 + i : 3 - i)], a, parts, i);
+            }
+            check_entry(&entries[at_a + 5], a, sunk, 0);
+            check_entry(&entries[at_a + 6], a, CELG_CHUNK_NONE, 0);
+            check_entry(&entries[at_loose], CELG_GROUP_NONE, loose, 0);
+            check_entry(&entries[at_b], b, in_b, 0);
+            check_entry(&entries[at_b + 1], b, CELG_CHUNK_NONE, 0);
+            check_entry(&entries[11], low, CELG_CHUNK_NONE, 0);
+        }
+    }
+
+    /* The order follows later changes. */
+    celg_stack_entry entries[16];
+    CHECK_OK(celg_grid_set_overlap_policy(grid, CELG_OVERLAP_LATER_WINS));
+    CHECK_OK(celg_group_set_layer(grid, low, 4));
+    CHECK_OK(celg_group_bring_to_front(grid, a));
+    CELG_CHECK_EQ(check_stack(grid, entries, 16), 12);
+    check_entry(&entries[0], low, CELG_CHUNK_NONE, 0);
+    check_entry(&entries[1], top, in_top, 0);
+    check_entry(&entries[2], a, pinned, 0);
+    celg_grid_destroy(grid);
+}
+
+static void test_stack_modal(void)
+{
+    celg_grid *grid = make_grid(20, 10);
+    const celg_group_id below = add_group(grid, (celg_rect_i32){0, 0, 5, 5}, -1, true);
+    const celg_group_id modal = add_group(grid, (celg_rect_i32){0, 0, 5, 5}, 0, true);
+    const celg_group_id beside = add_group(grid, (celg_rect_i32){0, 0, 5, 5}, 0, true);
+    const celg_chunk_id in_modal = add_chunk(grid, modal, 0, 0, 1, 1);
+    const celg_chunk_id in_beside = add_chunk(grid, beside, 0, 0, 1, 1);
+    celg_stack_entry entries[8];
+
+    /* The modal state does not change the stack. Blocked elements stay, even
+       in front of the modal group if they are on its layer. */
+    for (int blocked = 0; blocked < 2; ++blocked) {
+        CHECK_OK(celg_grid_set_modal_group(grid, blocked == 1 ? modal : CELG_GROUP_NONE));
+        CHECK_OK(celg_grid_set_overlap_policy(grid, CELG_OVERLAP_LATER_WINS));
+        CELG_CHECK_EQ(check_stack(grid, entries, 8), 5);
+        check_entry(&entries[0], beside, in_beside, 0);
+        check_entry(&entries[1], beside, CELG_CHUNK_NONE, 0);
+        check_entry(&entries[2], modal, in_modal, 0);
+        check_entry(&entries[3], modal, CELG_CHUNK_NONE, 0);
+        check_entry(&entries[4], below, CELG_CHUNK_NONE, 0);
+        check_chunk_hit(grid, 0, 0, blocked == 1 ? in_modal : in_beside);
+
+        CHECK_OK(celg_grid_set_overlap_policy(grid, CELG_OVERLAP_EARLIER_WINS));
+        CELG_CHECK_EQ(check_stack(grid, entries, 8), 5);
+        check_entry(&entries[0], modal, in_modal, 0);
+        check_entry(&entries[1], modal, CELG_CHUNK_NONE, 0);
+        check_entry(&entries[2], beside, in_beside, 0);
+        check_entry(&entries[4], below, CELG_CHUNK_NONE, 0);
+    }
+    celg_grid_destroy(grid);
+}
+
 int main(void)
 {
     test_status_name();
@@ -4066,5 +4265,9 @@ int main(void)
     test_inner_priority();
     test_modal_group();
     test_random_pixel_hits();
+    test_stack_arguments();
+    test_stack_contents();
+    test_stack_priority();
+    test_stack_modal();
     return EXIT_SUCCESS;
 }

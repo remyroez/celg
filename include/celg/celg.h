@@ -342,7 +342,8 @@ celg_status celg_group_bring_to_front(celg_grid *grid, celg_group_id id);
 
 size_t celg_grid_group_count(const celg_grid *grid);
 /* Enumerates in slot order, which is neither creation nor draw order once
-   slots are reused; sort by layer and order_seq when order matters. */
+   slots are reused; sort by layer and order_seq when order matters, or use
+   celg_grid_get_stack. */
 celg_status celg_grid_get_groups(
     const celg_grid *grid,
     celg_group_id *out_ids,
@@ -670,6 +671,36 @@ celg_status celg_hit_test_pixel_all(
     float px,
     float py,
     celg_hit_result *out_hits,
+    size_t capacity,
+    size_t *out_total
+);
+
+/* A span of a chunk, or the background of an opaque group. */
+typedef struct celg_stack_entry {
+    celg_hit_kind kind; /* CELG_HIT_CHUNK or CELG_HIT_GROUP_BACKGROUND */
+    celg_group_id group;
+    celg_chunk_id chunk; /* CELG_CHUNK_NONE for backgrounds */
+    size_t span_index;
+    celg_span span; /* Backgrounds: the effective bounds and no elements */
+} celg_stack_entry;
+
+/*
+ * Everything on the grid that may be visible, in hit priority order: every span
+ * of the visible chunks, and the backgrounds of opaque groups, except for hidden
+ * groups. Entries run from front to back, so a short buffer misses the back. A
+ * host that wants to draw in this order walks them backwards; whether, when and
+ * how to draw stays its own decision.
+ *
+ * Unlike hit testing, this includes chunks that are not interactive, anything
+ * shut out by the modal group, and whatever lies outside the grid; nothing is
+ * clipped. The modal group gets no priority of its own: other elements on its
+ * layer may precede it here although they cannot be hit.
+ *
+ * Sorts in the buffer of the caller and never allocates.
+ */
+celg_status celg_grid_get_stack(
+    const celg_grid *grid,
+    celg_stack_entry *out_entries,
     size_t capacity,
     size_t *out_total
 );

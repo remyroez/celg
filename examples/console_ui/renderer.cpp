@@ -4,7 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <ranges>
+#include <span>
 #include <vector>
 
 namespace cui {
@@ -29,32 +30,6 @@ Rgb brighten(Rgb c, int amount)
         return static_cast<std::uint8_t>(std::min(255, v + amount));
     };
     return {add(c.r), add(c.g), add(c.b)};
-}
-
-// Ascending key order is back to front: the mirror image of docs/spec.md 7.2.
-struct DrawItem {
-    std::int32_t layer = 0;
-    std::uint64_t container = 0;
-    bool is_chunk = false;
-    std::int32_t z = 0;
-    std::uint64_t chunk_order = 0;
-    std::uint32_t index = 0;
-    std::size_t span_order = 0;
-
-    celg_chunk_id chunk{};
-    celg_span span{};
-    SDL_FRect area{};
-    Rgb color;
-
-    [[nodiscard]] auto key() const
-    {
-        return std::tie(layer, container, is_chunk, z, chunk_order, index, span_order);
-    }
-};
-
-std::uint64_t ordered(std::uint64_t value, bool earlier_wins)
-{
-    return earlier_wins ? std::numeric_limits<std::uint64_t>::max() - value : value;
 }
 
 } // namespace
@@ -161,118 +136,63 @@ void Renderer::draw_span(const CellData &data, const celg_span &span)
     }
 }
 
-void Renderer::draw_cells(const App &app, bool modal_window)
+void Renderer::draw_cells(std::span<const celg_stack_entry> entries)
 {
-    const celg_grid *grid = app.grid();
-    for (const celg_chunk_id id : all_chunks(grid)) {
-        celg_chunk_info info;
-        check(celg_chunk_get_info(grid, id, &info), "chunk info");
-        celg_group_info group;
-        check(celg_group_get_info(grid, info.group, &group), "group info");
-        if (!info.visible || !group.visible ||
-            celg_group_id_eq(info.group, app.window(kModal)) != modal_window) {
+    for (const celg_stack_entry &entry : entries | std::views::reverse) {
+        if (entry.kind != CELG_HIT_CHUNK) {
             continue;
         }
-        for (const celg_span &span : spans_of(grid, id)) {
-            const celg_rect_i32 &c = span.cell_rect;
-            const SDL_FRect cells{static_cast<float>(c.x) * kCellW,
-                                  static_cast<float>(c.y) * kCellH,
-                                  static_cast<float>(c.w) * kCellW,
-                                  static_cast<float>(c.h) * kCellH};
-            fill(cells, {0, 220, 255}, 22);
-            outline(cells, {0, 220, 255}, 170);
-            const celg_rect_f32 &p = span.pixel_rect;
-            outline({p.x, p.y, p.w, p.h}, {255, 230, 60}, 210);
-        }
+        const celg_rect_i32 &c = entry.span.cell_rect;
+        const SDL_FRect cells{static_cast<float>(c.x) * kCellW, static_cast<float>(c.y) * kCellH,
+                              static_cast<float>(c.w) * kCellW, static_cast<float>(c.h) * kCellH};
+        fill(cells, {0, 220, 255}, 22);
+        outline(cells, {0, 220, 255}, 170);
+        const celg_rect_f32 &p = entry.span.pixel_rect;
+        outline({p.x, p.y, p.w, p.h}, {255, 230, 60}, 210);
     }
 }
 
 void Renderer::draw(const App &app)
 {
     const celg_grid *grid = app.grid();
-    celg_overlap_policy grid_policy;
-    check(celg_grid_get_overlap_policy(grid, &grid_policy), "grid policy");
-    const bool grid_earlier = grid_policy == CELG_OVERLAP_EARLIER_WINS;
-
-    std::vector<DrawItem> items;
-    std::vector<celg_group_id> groups(celg_grid_group_count(grid));
-    check(celg_grid_get_groups(grid, groups.data(), groups.size(), nullptr), "get groups");
-    for (const celg_group_id id : groups) {
-        celg_group_info info;
-        check(celg_group_get_info(grid, id, &info), "group info");
-        if (!info.visible || !info.opaque) {
-            continue;
-        }
-        const celg_rect_i32 &b = info.effective_bounds;
-        DrawItem item;
-        item.layer = info.layer;
-        item.container = ordered(info.order_seq, grid_earlier);
-        item.area = {static_cast<float>(b.x) * kCellW, static_cast<float>(b.y) * kCellH,
-                     static_cast<float>(b.w) * kCellW, static_cast<float>(b.h) * kCellH};
-        item.color = group_background(info.tag);
-        items.push_back(item);
-    }
-
-    for (const celg_chunk_id id : all_chunks(grid)) {
-        celg_chunk_info info;
-        check(celg_chunk_get_info(grid, id, &info), "chunk info");
-        DrawItem item;
-        item.is_chunk = true;
-        item.chunk = id;
-        item.index = id.index;
-        item.container = ordered(info.order_seq, grid_earlier);
-        bool earlier = grid_earlier;
-        if (!celg_group_id_is_none(info.group)) {
-            celg_group_info group;
-            check(celg_group_get_info(grid, info.group, &group), "group info");
-            if (!group.visible) {
-                continue;
-            }
-            item.layer = group.layer;
-            item.container = ordered(group.order_seq, grid_earlier);
-            item.z = info.z_order;
-            if (group.overlap_policy != CELG_GROUP_OVERLAP_INHERIT) {
-                earlier = group.overlap_policy == CELG_GROUP_OVERLAP_EARLIER_WINS;
-            }
-        }
-        if (!info.visible) {
-            continue;
-        }
-        item.chunk_order = ordered(info.order_seq, earlier);
-        const std::vector<celg_span> spans = spans_of(grid, id);
-        for (std::size_t i = 0; i < spans.size(); ++i) {
-            item.span = spans[i];
-            item.span_order = earlier ? spans.size() - 1 - i : i;
-            items.push_back(item);
-        }
-    }
-
-    std::ranges::sort(items, [](const DrawItem &a, const DrawItem &b) { return a.key() < b.key(); });
+    std::size_t total = 0;
+    check(celg_grid_get_stack(grid, nullptr, 0, &total), "count stack");
+    std::vector<celg_stack_entry> entries(total);
+    check(celg_grid_get_stack(grid, entries.data(), entries.size(), nullptr), "get stack");
+    const std::span<const celg_stack_entry> stack(entries);
 
     SDL_SetRenderDrawBlendMode(sdl_, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(sdl_, 8, 8, 12, 255);
     SDL_RenderClear(sdl_);
 
-    celg_group_info modal;
-    check(celg_group_get_info(grid, app.window(kModal), &modal), "modal info");
+    // The stack starts at the front, so draw it in reverse.
     bool dimmed = false;
-    for (const DrawItem &item : items) {
-        if (modal.visible && !dimmed && item.layer >= modal.layer) {
+    std::size_t front = stack.size(); // Entries drawn since the dimming, or all of them
+    for (std::size_t i = stack.size(); i-- > 0;) {
+        const celg_stack_entry &entry = stack[i];
+        // The modal window is opaque: its background is the first thing it draws.
+        if (!dimmed && celg_group_id_eq(entry.group, app.window(kModal))) {
             if (app.show_cells()) {
-                draw_cells(app, false); // Dimmed along with the windows below
+                draw_cells(stack.subspan(i + 1)); // Dimmed along with the windows below
             }
             fill({0.0f, 0.0f, kCellW * kCols, kCellH * kRows}, {0, 0, 0}, 140);
             dimmed = true;
+            front = i + 1;
         }
-        if (!item.is_chunk) {
-            fill(item.area, item.color);
-            outline(item.area, {90, 100, 130});
-        } else if (const CellData *data = cell_data(grid, item.chunk)) {
-            draw_span(*data, item.span);
+        if (entry.kind == CELG_HIT_CHUNK) {
+            if (const CellData *data = cell_data(grid, entry.chunk)) {
+                draw_span(*data, entry.span);
+            }
+            continue;
         }
+        celg_group_info info;
+        check(celg_group_get_info(grid, entry.group, &info), "group info");
+        const celg_rect_f32 &r = entry.span.pixel_rect;
+        fill({r.x, r.y, r.w, r.h}, group_background(info.tag));
+        outline({r.x, r.y, r.w, r.h}, {90, 100, 130});
     }
     if (app.show_cells()) {
-        draw_cells(app, dimmed);
+        draw_cells(stack.first(front));
     }
 }
 

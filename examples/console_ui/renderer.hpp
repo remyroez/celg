@@ -7,6 +7,7 @@
 
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <tuple>
 
@@ -34,7 +35,7 @@ private:
     void outline(const SDL_FRect &rect, Rgb color, std::uint8_t alpha = 255);
     void draw_span(const CellData &data, const celg_span &span);
     void draw_text(std::string_view text, int size, Rgb color, float x, float y);
-    void draw_cells(const App &app, bool modal_window);
+    void draw_cells(std::span<const celg_stack_entry> entries);
 
     SDL_Renderer *sdl_;
     const Fonts &fonts_;

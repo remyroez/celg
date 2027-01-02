@@ -222,15 +222,26 @@ static celg_hit_result group_result(const celg_grid *grid, uint32_t index, int32
     return result;
 }
 
-/* Recovers the priority of a result built by the two functions above. */
+/* Recovers the priority of a span, or of a background if `kind` says so. */
+static celg_hit_key element_key(
+    const celg_grid *grid,
+    celg_hit_kind kind,
+    celg_group_id group,
+    celg_chunk_id chunk,
+    size_t span_index
+)
+{
+    if (kind != CELG_HIT_CHUNK) {
+        return celg_internal_group_key(grid, group.index);
+    }
+    celg_hit_key key = celg_internal_chunk_key(grid, chunk.index);
+    key.span_index = span_index;
+    return key;
+}
+
 static celg_hit_key result_key(const celg_grid *grid, const celg_hit_result *result)
 {
-    if (result->kind != CELG_HIT_CHUNK) {
-        return celg_internal_group_key(grid, result->group.index);
-    }
-    celg_hit_key key = celg_internal_chunk_key(grid, result->chunk.index);
-    key.span_index = result->span_index;
-    return key;
+    return element_key(grid, result->kind, result->group, result->chunk, result->span_index);
 }
 
 /* --- Queries ---------------------------------------------------------------- */
@@ -453,4 +464,150 @@ celg_status celg_hit_test_pixel_all(
     }
     return collect_hits(grid, pixel_point(grid, px, py, &point) ? &point : NULL,
                         out_hits, capacity, out_total);
+}
+
+/* --- Stack ------------------------------------------------------------------ */
+
+static celg_hit_key entry_key(const celg_grid *grid, const celg_stack_entry *entry)
+{
+    return element_key(grid, entry->kind, entry->group, entry->chunk, entry->span_index);
+}
+
+/* The entries form a binary heap with the lowest priority at the root. Puts
+   `entry` into the free leaf `at`, or into an ancestor whose entry moves down. */
+static void sift_up(
+    const celg_grid *grid,
+    celg_stack_entry *heap,
+    size_t at,
+    celg_stack_entry entry
+)
+{
+    const celg_hit_key key = entry_key(grid, &entry);
+
+    while (at > 0u) {
+        const size_t parent = (at - 1u) / 2u;
+        if (!celg_internal_key_precedes(
+                grid->overlap_policy, entry_key(grid, &heap[parent]), key)) {
+            break;
+        }
+        heap[at] = heap[parent];
+        at = parent;
+    }
+    heap[at] = entry;
+}
+
+/* Replaces the root of a heap of `count` >= 1 entries with `entry`. */
+static void sift_down(
+    const celg_grid *grid,
+    celg_stack_entry *heap,
+    size_t count,
+    celg_stack_entry entry
+)
+{
+    const celg_hit_key key = entry_key(grid, &entry);
+    size_t at = 0u;
+
+    while (at < count / 2u) { /* While there is a left child. */
+        size_t child = 2u * at + 1u;
+        celg_hit_key child_key = entry_key(grid, &heap[child]);
+        if (child + 1u < count) {
+            const celg_hit_key right_key = entry_key(grid, &heap[child + 1u]);
+            if (celg_internal_key_precedes(grid->overlap_policy, child_key, right_key)) {
+                child_key = right_key;
+                ++child;
+            }
+        }
+        if (!celg_internal_key_precedes(grid->overlap_policy, key, child_key)) {
+            break;
+        }
+        heap[at] = heap[child];
+        at = child;
+    }
+    heap[at] = entry;
+}
+
+/* Keeps the `capacity` >= 1 entries of highest priority. */
+static void push_entry(
+    const celg_grid *grid,
+    celg_stack_entry *heap,
+    size_t capacity,
+    size_t *stored,
+    celg_stack_entry entry
+)
+{
+    if (*stored < capacity) {
+        sift_up(grid, heap, *stored, entry);
+        ++*stored;
+    } else if (celg_internal_key_precedes(
+                   grid->overlap_policy, entry_key(grid, &entry), entry_key(grid, &heap[0]))) {
+        sift_down(grid, heap, capacity, entry);
+    }
+}
+
+celg_status celg_grid_get_stack(
+    const celg_grid *grid,
+    celg_stack_entry *out_entries,
+    size_t capacity,
+    size_t *out_total
+)
+{
+    /* Cannot overflow: each entry stands for a group slot or a span in memory. */
+    size_t total = 0u;
+    size_t stored = 0u;
+
+    if (grid == NULL || (out_entries == NULL && capacity > 0u)) {
+        return CELG_ERR_INVALID_ARG;
+    }
+    for (uint32_t i = 1u; i <= grid->group_used; ++i) {
+        const celg_group_slot *group = &grid->groups[i - 1u];
+        if (!group->alive || !group->visible || !group->opaque) {
+            continue;
+        }
+        ++total;
+        if (capacity > 0u) {
+            const celg_rect_i32 bounds = celg_internal_effective_bounds(grid, group->bounds);
+            const celg_stack_entry entry = {
+                .kind = CELG_HIT_GROUP_BACKGROUND,
+                .group = celg_internal_group_id(grid, i),
+                .span = {
+                    .cell_rect = bounds,
+                    .pixel_rect = celg_internal_pixel_rect(grid, bounds)
+                }
+            };
+            push_entry(grid, out_entries, capacity, &stored, entry);
+        }
+    }
+    for (uint32_t i = 1u; i <= grid->chunk_used; ++i) {
+        const celg_chunk_slot *chunk = &grid->chunks[i - 1u];
+        if (!chunk->alive || !chunk->visible) {
+            continue;
+        }
+        const celg_group_slot *group = group_of(grid, chunk);
+        if (group != NULL && !group->visible) {
+            continue;
+        }
+        total += chunk->span_count;
+        if (capacity == 0u) {
+            continue;
+        }
+        const celg_span *spans = celg_internal_spans(chunk);
+        for (size_t j = 0u; j < chunk->span_count; ++j) {
+            const celg_stack_entry entry = {
+                .kind = CELG_HIT_CHUNK,
+                .group = chunk->group,
+                .chunk = celg_internal_chunk_id(grid, i),
+                .span_index = j,
+                .span = spans[j]
+            };
+            push_entry(grid, out_entries, capacity, &stored, entry);
+        }
+    }
+
+    /* Heapsort: the lowest remaining entry goes behind the shrinking heap. */
+    for (size_t count = stored; count > 1u; --count) {
+        const celg_stack_entry last = out_entries[count - 1u];
+        out_entries[count - 1u] = out_entries[0];
+        sift_down(grid, out_entries, count - 1u, last);
+    }
+    return celg_internal_array_status(out_entries, capacity, total, out_total);
 }

@@ -3,6 +3,7 @@
 #include "celg_internal.h"
 #include "test_harness.h"
 #include "test_allocator.h"
+#include "test_stack.h"
 
 #include <float.h>
 #include <math.h>
@@ -994,7 +995,7 @@ enum { GROUPS = 4, ITEMS = 20, PARTS = 3, MAX_HITS = GROUPS + ITEMS*PARTS };
 typedef struct item {
     celg_chunk_id id;
     int owner; /* 0 means ungrouped */
-    bool enabled, pixel;
+    bool visible, enabled, pixel; /* enabled: visible and interactive */
     int z;
     celg_span spans[PARTS];
 } item;
@@ -1077,7 +1078,58 @@ static size_t reference_hits(const scene *s, celg_cell_pos cell, const celg_vec2
     return n;
 }
 
+static size_t stack_size(const scene *s)
+{
+    size_t n = 0;
+    for (int j = 1; j <= GROUPS; ++j) {
+        if (s->groups[j].visible && s->groups[j].opaque) ++n;
+    }
+    for (int i = 0; i < ITEMS; ++i) {
+        if (s->items[i].visible && s->groups[s->items[i].owner].visible) n += PARTS;
+    }
+    return n;
+}
+
+/* True if a hit test at this point may report an entry of the stack. */
+static bool entry_hit(const scene *s, const celg_stack_entry *e, celg_cell_pos cell,
+                      const celg_vec2_f32 *p)
+{
+    if (e->kind == CELG_HIT_GROUP_BACKGROUND) {
+        int j = 1;
+        while (j <= GROUPS && !celg_group_id_eq(s->ids[j], e->group)) ++j;
+        CELG_CHECK(j <= GROUPS);
+        return enabled(s,j) && contains(e->span.cell_rect, cell);
+    }
+    int i = 0;
+    while (i < ITEMS && !celg_chunk_id_eq(s->items[i].id, e->chunk)) ++i;
+    CELG_CHECK(i < ITEMS);
+    const item *o = &s->items[i];
+    return o->enabled && enabled(s,o->owner) &&
+           (p && o->pixel ? overlaps(e->span.pixel_rect, cell, p)
+                          : contains(e->span.cell_rect, cell));
+}
+
+/* The hits on a point are the stack without the entries that cannot be hit. */
+static bool stack_agrees(const scene *s, const celg_stack_entry *entries, size_t count,
+                         const celg_hit_result *hits, size_t total,
+                         celg_cell_pos cell, const celg_vec2_f32 *p)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const celg_stack_entry *e = &entries[i];
+        if (!entry_hit(s, e, cell, p)) continue;
+        if (k == total || hits[k].kind != e->kind || hits[k].span_index != e->span_index ||
+            !celg_group_id_eq(hits[k].group, e->group) ||
+            !celg_chunk_id_eq(hits[k].chunk, e->chunk)) {
+            return false;
+        }
+        ++k;
+    }
+    return k == total;
+}
+
 static void compare_point(const celg_grid *g, const scene *s, int round,
+                          const celg_stack_entry *entries, size_t count,
                           celg_cell_pos cell, const celg_vec2_f32 *p)
 {
     candidate stack[MAX_HITS];
@@ -1094,10 +1146,12 @@ static void compare_point(const celg_grid *g, const scene *s, int round,
     const celg_hit_result empty = {.kind = CELG_HIT_EMPTY_CELL, .cell = cell};
     size_t k = 0;
     while (k < n && k < total && same_hit(hits[k], stack[k].hit)) ++k;
-    if (n != total || k != n || !same_hit(top, n ? stack[0].hit : empty)) {
+    const bool agrees = stack_agrees(s, entries, count, hits, total, cell, p);
+    if (n != total || k != n || !same_hit(top, n ? stack[0].hit : empty) || !agrees) {
         fprintf(stderr, "round=%d policy=%d modal=%d cell=(%d,%d) pixel=(%g,%g) "
-                "expected=%zu actual=%zu matched=%zu\n", round, s->sign, s->modal,
-                (int)cell.x, (int)cell.y, p ? p->x : -1.0f, p ? p->y : -1.0f, n, total, k);
+                "expected=%zu actual=%zu matched=%zu stack=%d\n", round, s->sign, s->modal,
+                (int)cell.x, (int)cell.y, p ? p->x : -1.0f, p ? p->y : -1.0f, n, total, k,
+                (int)agrees);
         CELG_CHECK(false);
     }
 }
@@ -1132,6 +1186,7 @@ static void populate(celg_grid *g, scene *s, uint32_t *state)
         d.group = s->ids[o->owner];
         d.visible = draw(state, 7) != 0;
         d.interactive = draw(state, 7) != 0;
+        o->visible = d.visible;
         o->enabled = d.visible && d.interactive;
         d.z_order = o->z = draw(state, 5)-2;
         o->pixel = draw(state, 2) != 0;
@@ -1177,14 +1232,17 @@ static void test_reference(void)
                                                        : CELG_OVERLAP_LATER_WINS));
             for (s.modal = 0; s.modal <= GROUPS; ++s.modal) {
                 OK(celg_grid_set_modal_group(g, s.ids[s.modal]));
+                celg_stack_entry entries[MAX_HITS];
+                const size_t count = check_stack(g, entries, MAX_HITS);
+                CELG_CHECK_EQ(count, stack_size(&s));
                 for (int y = 0; y < ROWS; ++y) {
                     for (int x = 0; x < COLS; ++x) {
                         const celg_cell_pos cell = {x,y};
                         celg_vec2_f32 p;
                         p.x = 4*(float)x + (float)draw(&state,16)/4;
                         p.y = 4*(float)y + (float)draw(&state,16)/4;
-                        compare_point(g, &s, round, cell, NULL);
-                        compare_point(g, &s, round, cell, &p);
+                        compare_point(g, &s, round, entries, count, cell, NULL);
+                        compare_point(g, &s, round, entries, count, cell, &p);
                     }
                 }
             }

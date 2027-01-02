@@ -382,7 +382,7 @@ celg_status celg_grid_get_groups(
   * `out_ids == NULL && capacity == 0` の場合、件数照会のみ行い `out_total != NULL` なら総数を書き込んで `CELG_OK` を返す。
   * `out_ids != NULL && capacity < total` の場合、先頭 `capacity` 件を書き込み、`out_total != NULL` なら総数を書き込んで `CELG_ERR_BUFFER_TOO_SMALL` を返す。
   * `out_ids != NULL && capacity >= total` の場合、全件を書き込み、`out_total != NULL` なら総数を書き込んで `CELG_OK` を返す。
-  * 列挙順はスロット番号順とし、スロット再利用後は作成順・描画順と一致しない（順序が必要な場合はホスト側で `layer` / `order_seq` を基準に整列する）。
+  * 列挙順はスロット番号順とし、スロット再利用後は作成順・描画順と一致しない（順序が必要な場合はホスト側で `layer` / `order_seq` を基準に整列するか、`celg_grid_get_stack`（§7.4）を用いる）。
 
 ---
 
@@ -752,6 +752,21 @@ celg_status celg_hit_test_pixel_all(
     size_t capacity,
     size_t *out_total
 );
+
+typedef struct celg_stack_entry {
+    celg_hit_kind kind; /* CELG_HIT_CHUNK or CELG_HIT_GROUP_BACKGROUND */
+    celg_group_id group;
+    celg_chunk_id chunk;
+    size_t span_index;
+    celg_span span;
+} celg_stack_entry;
+
+celg_status celg_grid_get_stack(
+    const celg_grid *grid,
+    celg_stack_entry *out_entries,
+    size_t capacity,
+    size_t *out_total
+);
 ```
 
 ### 7.1 座標変換・対象外判定
@@ -803,6 +818,21 @@ celg_status celg_hit_test_pixel_all(
 * グリッド内の全該当候補（`CELG_HIT_CHUNK` と `CELG_HIT_GROUP_BACKGROUND` のみ。`CELG_HIT_EMPTY_CELL` は含めない）を上記優先度降順で返す。
 * `out_hits == NULL && capacity == 0` は件数照会のみ、`capacity < total` は先頭 `capacity` 件を書き込んで `CELG_ERR_BUFFER_TOO_SMALL`。
 * 注記: コア内で一時バッファが必要な場合、グリッドのアロケータを使用する。メモリ確保失敗時は `CELG_ERR_OUT_OF_MEMORY`。
+
+### 7.4 重なり順の照会（`celg_grid_get_stack`）
+
+グリッド全体の重なり順を、§7.2 と同一基準の優先度降順（`[0]` が最前面、末尾が最背面）で返す照会 API。描画順を強制するものではなく、描画の有無・順序・間に挟む演出等の決定はホスト側が行う（この順で奥から描くホストは逆順に走査する）。
+
+* 対象要素:
+  * 可視グループまたは `CELG_GROUP_NONE` に属する可視チャンク（`chunk.visible == true`）の全スパン（`CELG_HIT_CHUNK`、スパンごとに 1 件）。
+  * 可視かつ不透明なグループの背景（`CELG_HIT_GROUP_BACKGROUND`）。
+* ヒットテストとの違い: 画面に描かれ得る要素を返すため、`chunk.interactive == false` のチャンク、モーダルグループに遮断される要素、グリッド外の要素も含め、矩形の切り落としも行わない。
+* モーダル状態は順序に影響しない。モーダルグループと同じ `layer` の非モーダル要素は、ヒット不可であっても §7.2 の比較（`order_seq` とグリッドの `overlap_policy`）に従い、モーダルグループより手前になり得る。
+* `span` の内容:
+  * `CELG_HIT_CHUNK`: 当該チャンクの `span_index` 番目の `celg_span`（`celg_chunk_get_spans` と同じ値）。
+  * `CELG_HIT_GROUP_BACKGROUND`: `chunk = CELG_CHUNK_NONE`、`span_index = 0`、`span.cell_rect` はグループの `effective_bounds`（グリッドで切り落とさない）、`span.pixel_rect` はそのセル寸法倍、`span.elem_offset = span.elem_length = 0`。
+* 引数と配列取得は `celg_grid_get_groups` の共通規則（§5.1）に従う。`capacity < total` の場合は優先度の高い `capacity` 件を降順で書き込んで `CELG_ERR_BUFFER_TOO_SMALL` を返す（落ちるのは背面側）。`out_entries != NULL && capacity == 0` も同様で、総数が `0` なら `CELG_OK`。
+* 呼び出し側のバッファ内で整列し、追加のメモリ確保を行わない（`CELG_ERR_OUT_OF_MEMORY` は発生しない）。計算量は `O(H + N log(min(N, capacity) + 1))`（最大 `O(H + N log(N + 1))`）。`N` は対象要素の総数、`H` はグループとチャンクの既使用スロット数の合計で、破棄や `celg_grid_clear` の後も再利用のために残るスロットを含む（走査対象になるため、`N` が小さくても `H` に比例する時間がかかる）。
 
 ---
 

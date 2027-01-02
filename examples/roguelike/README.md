@@ -14,7 +14,7 @@ The sample separates responsibilities cleanly across modules:
 | --- | --- |
 | `game.hpp`, `game.cpp` | Pure turn-based dungeon rules (rooms, corridors, combat, items, stairs, deterministic `splitmix64` RNG). Knows nothing about SDL or `celg`. |
 | `ui.hpp`, `ui.cpp` | Builds the `celg` grid, groups, chunks, and wrapped spans; handles mouse hit-testing, hover state, and directional navigation. Stores all visuals in opaque `CellData` chunk `user_data`. |
-| `renderer.hpp`, `renderer.cpp` | Queries `celg` groups, chunks, and spans, sorts them by `(layer, container_seq, is_chunk, chunk_seq)`, and draws with SDL3 using either `SDL3_ttf` or the built-in bitmap atlas. |
+| `renderer.hpp`, `renderer.cpp` | Gets group backgrounds and spans in hit priority order from `celg_grid_get_stack`, walks them back to front, and draws with SDL3 using either `SDL3_ttf` or the built-in bitmap atlas. |
 | `bitmap_font.hpp`, `bitmap_font.cpp` | Built-in 5×7-in-8×8 monospace bitmap font covering printable ASCII (`0x20`–`0x7E`). |
 | `smoke.hpp`, `smoke.cpp` | Headless automated smoke test (`--headless-smoke`) verifying layout, hit-testing, opaque popup blocking, wrapping, 2×2 enemy handling, and navigation. |
 | `main.cpp` | CLI argument parsing, SDL3 window/renderer lifecycle, event loop, and `--screenshot` BMP export. |
@@ -39,7 +39,7 @@ Because `celg` stores no built-in colors or styles, group backgrounds are derive
 ### Phase 1 & Phase 2 Highlights
 
 * **Word-wrapped multi-span log (`CELG_WRAP_CELL` + `celg_cursor_put_measured`)**: Each log message is stored as a single logical chunk split into per-row `celg_span`s using word-boundary measurement (`measure_words`). Hovering a log line softly brightens the entire chunk and strongly highlights the exact span under the pointer, showing `Span #<i> [<start>..<end>]` in the sidebar.
-* **2×2 large enemy (`Ogre 'O'`)**: One Ogre spawns per floor as a **single `2 × 2` chunk**. Clicking or attacking any of its 4 occupied cells hits the same chunk and targets the closest cell for combat. `Renderer::draw_chunk` scales glyphs by `span.cell_rect.h` so `O` fills the 2×2 tile area in both TTF and bitmap modes.
+* **2×2 large enemy (`Ogre 'O'`)**: One Ogre spawns per floor as a **single `2 × 2` chunk**. Clicking or attacking any of its 4 occupied cells hits the same chunk and targets the closest cell for combat. `Renderer::draw_span` scales glyphs by `span.cell_rect.h` so `O` fills the 2×2 tile area in both TTF and bitmap modes.
 * **Mixed-height heading (`CELG_LINE_ADVANCE_MAX_HEIGHT`)**: The sidebar places the 2-row-tall `ROGUELIKE` title (`2` cells wide per character) using `celg_cursor_put_cells`, letting `celg_cursor_newline` automatically advance past the taller row.
 * **Opaque popup click blocking**: Open popups sit on `layer = 10` with `opaque = true`. Clicking empty padding inside a popup hits `CELG_HIT_GROUP_BACKGROUND` and swallows the click without bleeding through to the map below.
 * **Directional navigation**:
