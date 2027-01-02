@@ -2,6 +2,29 @@
 
 All notable changes to celg are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2027-01-03
+
+### Added
+
+- `celg_grid_get_stack` returns all visible chunk spans and opaque group backgrounds across the grid in hit-testing priority order without allocating. Each `celg_stack_entry` embeds a `celg_span`.
+- `celg_cursor_set_origin` resets a cursor's origin and position in cell units and keeps the pixel position in sync with the cell snap.
+- `celg_status_name` returns a human-readable name for each `celg_status` value.
+- `examples/minimal/main.c` is a pure C11 example that is registered with CTest and checked through `add_subdirectory` in CI.
+- The `celg::celg` CMake alias target is available for subproject and `FetchContent` consumers.
+
+### Changed
+
+- `celg_cursor_put_cells` accepts `out_id == NULL`, matching the other creation functions.
+- `CELG_BUILD_TESTS`, `CELG_BUILD_EXAMPLES` and `CELG_WARNINGS_AS_ERRORS` default to `PROJECT_IS_TOP_LEVEL`, so a subproject build skips tests and samples unless it enables them.
+- The `roguelike` and `console_ui` renderers draw with `celg_grid_get_stack` instead of sorting by priority themselves, and print status names with `celg_status_name`.
+- Sanitizer builds use `-fno-sanitize-recover=undefined` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. On Linux, `ASAN_OPTIONS=detect_leaks=0` applies only to the SDL example smoke tests (`sdl_example` CTest label).
+- The callback and allocator reentrancy contracts, cursor direct-write and resize rules, non-goals, CI platform scope and review status headers are stated in the docs and READMEs.
+
+### Fixed
+
+- `tests/test_edge_cases.c` no longer writes to stderr on success. RNG calls no longer depend on evaluation order. Randomized and composite tests report more detailed diagnostics.
+- Stale version labels and outdated Phase 2 and Phase 3 wording are corrected in the docs and in the roguelike UI and READMEs.
+
 ## [0.3.0] - 2027-01-01
 
 ### Added

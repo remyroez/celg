@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 #define CELG_VERSION_MAJOR 0
-#define CELG_VERSION_MINOR 3
+#define CELG_VERSION_MINOR 4
 #define CELG_VERSION_PATCH 0
 
 #ifdef __cplusplus

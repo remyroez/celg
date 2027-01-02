@@ -324,7 +324,7 @@ void App::build_console()
         return data;
     };
 
-    put(text(key::kHeading, "celg v0.3.0", 26, {255, 214, 120}), false);
+    put(text(key::kHeading, "celg v0.4.0", 26, {255, 214, 120}), false);
     put(text(key::kNone, "  pixel-continuous", 13, {150, 160, 180}), false);
     newline();
     put(text(key::kParagraph,

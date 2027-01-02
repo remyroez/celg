@@ -1,6 +1,6 @@
 # celg Phase 1〜3 詳細 API・データ構造仕様書
 
-本ドキュメントは、描画非依存のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ **`celg`（Cell Grid）** の **Phase 1〜3（v0.3.0）** における詳細 API・データ構造・挙動契約を定義します。
+本ドキュメントは、描画非依存のセルベース・レイアウト＆空間ナビゲーション管理ライブラリ **`celg`（Cell Grid）** の **Phase 1〜3 を経て v0.4.0 時点で実装済み** の範囲における詳細 API・データ構造・挙動契約を定義します。
 
 設計コンセプト・責務境界については [`architecture.md`](architecture.md) を参照してください。本仕様書と実装に差異が生じた場合は、実際のコード・ビルド・テスト結果を正として同期更新します。
 
@@ -18,7 +18,7 @@
   * セル座標は整数 `int32_t`、ピクセル座標は `float`。
   * 矩形 `(x, y, w, h)` は半開区間 `[x, x + w) × [y, y + h)` を表す。
 * **バージョン定数**:
-  * `CELG_VERSION_MAJOR = 0`, `CELG_VERSION_MINOR = 3`, `CELG_VERSION_PATCH = 0`
+  * `CELG_VERSION_MAJOR = 0`, `CELG_VERSION_MINOR = 4`, `CELG_VERSION_PATCH = 0`
 * **スレッド安全性**:
   * 異なる `celg_grid` インスタンス同士は独立して並列操作可能（グローバル状態を持たないため）。
   * 同一 `celg_grid` インスタンスに対する書き込みは呼び出し側で排他制御すること。読み取り専用 API（`const celg_grid *`）同士の同時呼び出しは安全。
@@ -969,3 +969,4 @@ celg_status celg_nav_move_from_cell(
 * **Phase 1（v0.1.0・実装済み）**: 固定幅セルグリッド、チャンク＆値コピー `user_data`、不透明グループ遮断、ヒットテスト、8 方向ナビゲーション、C++20 ローグライクサンプル。
 * **Phase 2（v0.2.0・実装済み）**: `CELG_WRAP_CELL`、`celg_measure_fn`、`celg_cursor_put_measured`、`celg_chunk_create_spans`、`celg_line_advance_mode`、複数 `Span` ヒット／遮蔽／方向ナビゲーション対応。
 * **Phase 3（v0.3.0・実装済み）**: `CELG_LAYOUT_PIXEL_CONTINUOUS`、`CELG_LINE_ADVANCE_CELL_ROW_SNAP`、`celg_pixel_rect_to_cells`、`celg_chunk_create_pixel_rect` / `_pixel_spans`、`celg_cursor_init_pixels`、`celg_hit_test_pixel` 精密判定＆`celg_hit_test_pixel_all`、グループ別 `overlap_policy`・チャンク `z_order`・モーダルグループ制御、レトロコンソール風マルチウィンドウ UI サンプル（`examples/console_ui/`）。
+* **v0.4.0（実装済み）**: `celg_grid_get_stack`（優先度順の重なり照会、`celg_stack_entry` に `celg_span` を同梱、追加確保なし）、`celg_cursor_set_origin`（セル座標での原点設定とピクセル同期）、`celg_status_name`（状態名の文字列化）、`celg_cursor_put_cells` の `out_id == NULL` 許可、C11 最小例 `examples/minimal/main.c`、CMake サブプロジェクト既定値（`PROJECT_IS_TOP_LEVEL`）と `celg::celg` エイリアス、再入契約の明確化・UBSan 厳格化・テスト強化。

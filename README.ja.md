@@ -28,6 +28,7 @@
 * **Phase 1（実装済み）**: 固定幅セル構成で、**マウスでもキーボードでも遊べる簡易的なローグライク** を実装しました。
 * **Phase 2（v0.2.0、実装済み）**では、`CELG_WRAP_CELL` による右端での複数スパン折り返し、`celg_measure_fn` と `celg_cursor_put_measured` による計測配置、`celg_line_advance_mode` による高さの異なる要素の行送り、`celg_chunk_create_spans` による複数スパンの直接作成に対応しました。ヒットテストでは当たったスパンを取得でき、方向ナビゲーションでは移動先のスパンを `celg_nav_result.span_index` で取得できます。
 * **Phase 3（v0.3.0、実装済み）**では、`CELG_LAYOUT_PIXEL_CONTINUOUS` によるピクセル連続配置、`CELG_LINE_ADVANCE_CELL_ROW_SNAP` によるセル行境界への行送り、`celg_pixel_rect_to_cells` による占有セルの逆算、`celg_chunk_create_pixel_rect` と `celg_chunk_create_pixel_spans` による直接配置、`celg_cursor_init_pixels` によるピクセル座標でのカーソル初期化に対応しました。さらに、`celg_hit_test_pixel` と `celg_hit_test_pixel_all` による精密なヒット判定、グループ別の重なり方針（`celg_group_overlap_policy`）、チャンクの `z_order`、`celg_grid_set_modal_group` によるモーダルグループ、および `console_ui` サンプルを追加しました。
+* **v0.4.0（実装済み）**では、優先度順の重なり照会 `celg_grid_get_stack`、セル座標での原点設定 `celg_cursor_set_origin`、状態名の取得 `celg_status_name` を追加しました。`celg_cursor_put_cells` は `out_id` に `NULL` を渡せるようになりました。C11 最小例（`examples/minimal/`）と、CMake オプションの既定値を `PROJECT_IS_TOP_LEVEL` とする構成および `celg::celg` ターゲットにより、サブプロジェクトとしての組み込みも簡単になりました。
 * **ドキュメント**: [設計概要](docs/architecture.md)、[Phase 1–3 API 仕様](docs/spec.md)、[Phase 1 レビュー](docs/review-phase1.md)、[Phase 2 レビュー](docs/review-phase2.md)、[Phase 3 レビュー](docs/review-phase3.md)、[変更履歴](CHANGELOG.md)。
 
 ## ビルドとテスト

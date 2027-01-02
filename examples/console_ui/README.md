@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A C++20 retro multi-window console built on **`celg`** (v0.3.0): proportional text placed at sub-cell pixel positions, overlapping and draggable windows, overlap priority controls, a modal dialog and a live hit-test inspector.
+A C++20 retro multi-window console built on **`celg`** (v0.4.0): proportional text placed at sub-cell pixel positions, overlapping and draggable windows, overlap priority controls, a modal dialog and a live hit-test inspector.
 
 ---
 
@@ -37,7 +37,7 @@ The grid is **80 × 32** cells of `12 × 24` px (logical `960 × 768`, letterbox
 | Live Inspector | `0` | Probed pixel and cell, hit result, span range, `pixel_rect`, `cell_rect`, `pixel_all` vs `cell_all` counts, and current state. |
 | Modal Confirm Dialog | `20` | Hidden until opened; `celg_grid_set_modal_group` blocks everything below it, including the toolbar. |
 
-## `celg` v0.3.0 features showcased
+## `celg` v0.4.0 features showcased
 
 * `celg_cursor_init_pixels` + `celg_cursor_put_measured` with real proportional widths and `advance_x_px`.
 * All three `celg_line_advance_mode` values: switch with `V` and watch the rows below the large heading.
