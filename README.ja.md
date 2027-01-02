@@ -67,7 +67,7 @@ target_link_libraries(your_app PRIVATE celg::celg)
 include(FetchContent)
 FetchContent_Declare(celg
     GIT_REPOSITORY https://github.com/remyroez/celg.git
-    GIT_TAG main) # 再現性が必要ならコミットかタグに固定してください。
+    GIT_TAG v0.4.0)
 FetchContent_MakeAvailable(celg)
 target_link_libraries(your_app PRIVATE celg::celg)
 ```

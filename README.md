@@ -71,7 +71,7 @@ Or fetch it:
 include(FetchContent)
 FetchContent_Declare(celg
     GIT_REPOSITORY https://github.com/remyroez/celg.git
-    GIT_TAG main) # Pin a commit or tag for reproducible builds.
+    GIT_TAG v0.4.0)
 FetchContent_MakeAvailable(celg)
 target_link_libraries(your_app PRIVATE celg::celg)
 ```
